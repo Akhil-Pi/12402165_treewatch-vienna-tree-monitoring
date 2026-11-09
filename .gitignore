@@ -1,0 +1,9 @@
+data/raw/**
+data/register/**
+
+# Media files
+*.jpg
+*.mp4
+*.csv
+
+.venv/
