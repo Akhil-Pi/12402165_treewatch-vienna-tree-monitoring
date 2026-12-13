@@ -111,6 +111,8 @@ Choices are saved in the browser. **Download tree_matches.csv** writes all visit
 
 **Metric.** Genus macro-F1 per tree (mean of the class probabilities over a tree's images), mean ± standard deviation over the 5 folds, plus the pooled value over all validation trees with a 95% bootstrap interval over trees. Also accuracy and top-3 accuracy; for size, MAE (circumference) and exact and within-one-class accuracy (height).
 
+**Classes and target.** Six genus classes: Acer, Celtis, Fraxinus, Platanus, Populus and Other. Target: pooled genus macro-F1 per tree of at least **0.42**, the best baseline (B2 colour + texture forest with the owner-genus trees, 0.32) plus 0.10. See [baseline results](reports/results.md).
+
 ## Data
 
 - **Register:** Baumkataster Wien (Stadt Wien, data.wien.gv.at, CC BY 4.0), 233,398 rows. Cleaning drops placeholder rows ("Jungbaum wird gepflanzt") and trees outside Vienna, treats `0` as missing in planting year, circumference, height and crown, drops crown classes whose code and text disagree, and takes the genus as the first word of the species name. Result: 229,606 trees in 109 genera.
