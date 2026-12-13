@@ -1,9 +1,15 @@
-data/raw/**
-data/register/**
+# Data never goes into Git: photos, videos, register CSV, frames, caches, weights
+data/raw/
+data/register/
+data/interim/
+runs/
+references/
+docs/
 
-# Media files
-*.jpg
-*.mp4
-*.csv
-
+# Python and tooling
 .venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/

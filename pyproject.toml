@@ -1,0 +1,45 @@
+[project]
+name = "treewatch"
+version = "0.1.0"
+description = "TreeWatch Vienna: phone photos of Vienna trees matched to the city tree register"
+readme = "README.md"
+authors = [{ name = "Akhil Pillai" }]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "folium",
+    "numpy",
+    "opencv-python-headless",
+    "pandas",
+    "pillow",
+    "pyarrow",
+]
+
+[project.scripts]
+treewatch = "treewatch.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+notebooks = ["ipykernel", "matplotlib"]
+
+[tool.uv]
+default-groups = ["dev", "notebooks"]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+# Notebooks are kept as exploration records and are not reformatted.
+extend-exclude = ["notebooks"]
+
+[tool.ruff.format]
+# Markdown documents are written by hand; their code examples are not reformatted.
+exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "N"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
