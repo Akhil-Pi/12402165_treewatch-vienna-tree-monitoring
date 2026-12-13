@@ -1,0 +1,226 @@
+"""Command line entry point: `treewatch <command>`, one command per pipeline stage.
+
+Each command reads files and writes one output file. Default paths are relative to the
+repository root, so run the commands from there.
+"""
+
+import argparse
+from pathlib import Path
+
+import pandas as pd
+
+from treewatch import matching, media, register, review_pages, visits
+
+DEFAULT_REGISTER_CSV = Path("data/register/BAUMKATOGD.csv")
+DEFAULT_CLEAN_REGISTER = Path("data/interim/register_clean.parquet")
+DEFAULT_RAW_DIRECTORY = Path("data/raw")
+DEFAULT_MEDIA_CSV = Path("manifests/media.csv")
+DEFAULT_OVERRIDES_CSV = Path("manifests/visit_overrides.csv")
+DEFAULT_VISITS_CSV = Path("manifests/visits.csv")
+DEFAULT_THUMBNAIL_DIRECTORY = Path("data/interim/thumbnails")
+DEFAULT_VISIT_REVIEW = Path("data/interim/visit_review.html")
+DEFAULT_MATCH_REVIEW = Path("data/interim/match_review.html")
+DEFAULT_TREE_MATCHES_TEMPLATE = Path("data/interim/tree_matches_template.csv")
+# The owner's file; code only reads it and never writes to this path.
+OWNER_TREE_MATCHES_CSV = Path("manifests/tree_matches.csv")
+
+
+def ensure_parent_directory(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+
+def run_clean_register(arguments: argparse.Namespace) -> None:
+    raw_register = register.load_register(arguments.register_csv)
+    clean = register.clean_register(raw_register)
+    ensure_parent_directory(arguments.output)
+    clean.to_parquet(arguments.output, index=False)
+    print(
+        f"{len(raw_register):,} register rows -> {len(clean):,} trees, "
+        f"{clean['genus'].nunique()} genera; wrote {arguments.output}"
+    )
+
+
+def run_inventory_media(arguments: argparse.Namespace) -> None:
+    if arguments.exif_csv is not None:
+        exif = media.read_exif_csv(arguments.exif_csv)
+    else:
+        exif = media.run_exiftool(arguments.raw_directory)
+    media_table = media.build_media_table(exif)
+    ensure_parent_directory(arguments.output)
+    media.write_media_table(media_table, arguments.output)
+    counts = media_table["media_kind"].value_counts()
+    print(
+        f"{len(media_table)} files ({counts.get('photo', 0)} photos, "
+        f"{counts.get('video', 0)} videos), {(~media_table['has_gps']).sum()} without GPS; "
+        f"wrote {arguments.output}"
+    )
+
+
+def run_group_visits(arguments: argparse.Namespace) -> None:
+    media_table = media.read_media_table(arguments.media_csv)
+    overrides = visits.load_overrides(arguments.overrides_csv)
+    rules = visits.VisitGroupingRules(
+        new_visit_gap_seconds=arguments.gap_seconds,
+        photo_after_video_starts_visit=not arguments.no_photo_after_video_rule,
+        large_jump_metres=arguments.jump_metres,
+    )
+    visit_table = visits.group_visits(media_table, overrides, rules)
+    ensure_parent_directory(arguments.output)
+    visit_table.to_csv(arguments.output, index=False, lineterminator="\n")
+
+    summary = visits.summarise_visits(visit_table, media_table)
+    print(
+        f"{len(visit_table)} files in {len(summary)} visits "
+        f"({len(media_table) - len(visit_table)} excluded, {len(overrides)} overrides)"
+    )
+    print("visits started by:", summary["new_visit_reason"].value_counts().to_dict())
+    flags = summary["flags"].str.split(", ").explode()
+    print(
+        f"flagged visits: {(summary['flags'] != '').sum()},",
+        flags[flags != ""].value_counts().to_dict(),
+    )
+    print(f"wrote {arguments.output}")
+
+
+def load_visits_with_media(arguments: argparse.Namespace):
+    media_table = media.read_media_table(arguments.media_csv)
+    visit_table = visits.read_visit_table(arguments.visits_csv)
+    summary = visits.summarise_visits(visit_table, media_table)
+    return media_table, visit_table, summary
+
+
+def prepare_thumbnails(media_table: pd.DataFrame, thumbnail_directory: Path) -> set[str]:
+    problems = review_pages.ensure_thumbnails(media_table, Path("."), thumbnail_directory)
+    for media_id, error in problems:
+        print(f"no thumbnail for {media_id}: {error}")
+    return {path.name for path in thumbnail_directory.glob("*.jpg")}
+
+
+def write_page(page: str, output: Path) -> None:
+    ensure_parent_directory(output)
+    output.write_text(page, encoding="utf-8")
+    print(f"wrote {output}; open it in a browser")
+
+
+def run_review_visits(arguments: argparse.Namespace) -> None:
+    media_table, visit_table, summary = load_visits_with_media(arguments)
+    thumbnails = prepare_thumbnails(media_table, arguments.thumbnail_directory)
+    page = review_pages.render_visit_review(summary, visit_table, media_table, thumbnails)
+    print(f"{len(summary)} visits, {(summary['flags'] != '').sum()} flagged")
+    write_page(page, arguments.output)
+
+
+def run_match_candidates(arguments: argparse.Namespace) -> None:
+    media_table, visit_table, summary = load_visits_with_media(arguments)
+    clean_register = pd.read_parquet(arguments.clean_register)
+    positions = matching.visit_positions(visit_table, media_table)
+    candidates = matching.find_candidate_trees(positions, clean_register, arguments.radius_metres)
+    thumbnails = prepare_thumbnails(media_table, arguments.thumbnail_directory)
+    page = review_pages.render_match_review(
+        summary,
+        visit_table,
+        media_table,
+        positions,
+        candidates,
+        arguments.radius_metres,
+        thumbnails,
+    )
+    per_visit = candidates.groupby("visit_id").size().reindex(summary["visit_id"], fill_value=0)
+    print(
+        f"{len(summary)} visits; candidates within {arguments.radius_metres:g} m per visit: "
+        f"median {per_visit.median():g}, max {per_visit.max()}, "
+        f"visits without candidates: {per_visit[per_visit == 0].index.tolist()}"
+    )
+    write_page(page, arguments.output)
+
+
+def run_tree_matches_template(arguments: argparse.Namespace) -> None:
+    if arguments.output.resolve() == OWNER_TREE_MATCHES_CSV.resolve():
+        raise SystemExit(f"refusing to write {OWNER_TREE_MATCHES_CSV}: it is the owner's file")
+    visit_table = visits.read_visit_table(arguments.visits_csv)
+    template = matching.tree_matches_template(visit_table)
+    ensure_parent_directory(arguments.output)
+    template.to_csv(arguments.output, index=False, lineterminator="\n")
+    print(
+        f"{len(template)} visits; wrote {arguments.output}. "
+        f"Copy it to {OWNER_TREE_MATCHES_CSV} and fill it in."
+    )
+
+
+def add_visit_inputs(command: argparse.ArgumentParser) -> None:
+    command.add_argument("--media-csv", type=Path, default=DEFAULT_MEDIA_CSV)
+    command.add_argument("--visits-csv", type=Path, default=DEFAULT_VISITS_CSV)
+    command.add_argument("--thumbnail-directory", type=Path, default=DEFAULT_THUMBNAIL_DIRECTORY)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the argument parser with one subcommand per pipeline stage."""
+    parser = argparse.ArgumentParser(
+        prog="treewatch", description="TreeWatch Vienna data pipeline."
+    )
+    commands = parser.add_subparsers(dest="command", required=True, metavar="<command>")
+
+    clean_register = commands.add_parser(
+        "clean-register", help="clean the tree register into a parquet table"
+    )
+    clean_register.add_argument("--register-csv", type=Path, default=DEFAULT_REGISTER_CSV)
+    clean_register.add_argument("--output", type=Path, default=DEFAULT_CLEAN_REGISTER)
+    clean_register.set_defaults(handler=run_clean_register)
+
+    inventory_media = commands.add_parser(
+        "inventory-media", help="read capture time, GPS and size of every photo and video"
+    )
+    inventory_media.add_argument("--raw-directory", type=Path, default=DEFAULT_RAW_DIRECTORY)
+    inventory_media.add_argument(
+        "--exif-csv",
+        type=Path,
+        default=None,
+        help="use a saved exiftool CSV export instead of running exiftool",
+    )
+    inventory_media.add_argument("--output", type=Path, default=DEFAULT_MEDIA_CSV)
+    inventory_media.set_defaults(handler=run_inventory_media)
+
+    group_visits = commands.add_parser(
+        "group-visits", help="group photos and videos into visits (one tree each)"
+    )
+    group_visits.add_argument("--media-csv", type=Path, default=DEFAULT_MEDIA_CSV)
+    group_visits.add_argument("--overrides-csv", type=Path, default=DEFAULT_OVERRIDES_CSV)
+    defaults = visits.VisitGroupingRules()
+    group_visits.add_argument("--gap-seconds", type=float, default=defaults.new_visit_gap_seconds)
+    group_visits.add_argument("--jump-metres", type=float, default=defaults.large_jump_metres)
+    group_visits.add_argument("--no-photo-after-video-rule", action="store_true")
+    group_visits.add_argument("--output", type=Path, default=DEFAULT_VISITS_CSV)
+    group_visits.set_defaults(handler=run_group_visits)
+
+    review_visits = commands.add_parser(
+        "review-visits", help="HTML page with the thumbnails of every visit"
+    )
+    add_visit_inputs(review_visits)
+    review_visits.add_argument("--output", type=Path, default=DEFAULT_VISIT_REVIEW)
+    review_visits.set_defaults(handler=run_review_visits)
+
+    match_candidates = commands.add_parser(
+        "match-candidates", help="HTML page with candidate register trees and a map per visit"
+    )
+    add_visit_inputs(match_candidates)
+    match_candidates.add_argument("--clean-register", type=Path, default=DEFAULT_CLEAN_REGISTER)
+    match_candidates.add_argument(
+        "--radius-metres", type=float, default=matching.CANDIDATE_RADIUS_METRES
+    )
+    match_candidates.add_argument("--output", type=Path, default=DEFAULT_MATCH_REVIEW)
+    match_candidates.set_defaults(handler=run_match_candidates)
+
+    template = commands.add_parser(
+        "tree-matches-template", help="empty tree_matches table with one row per visit"
+    )
+    template.add_argument("--visits-csv", type=Path, default=DEFAULT_VISITS_CSV)
+    template.add_argument("--output", type=Path, default=DEFAULT_TREE_MATCHES_TEMPLATE)
+    template.set_defaults(handler=run_tree_matches_template)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Parse the arguments and run the chosen command."""
+    arguments = build_parser().parse_args(argv)
+    arguments.handler(arguments)
