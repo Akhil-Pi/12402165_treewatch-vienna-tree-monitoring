@@ -66,15 +66,27 @@ uv run treewatch clean-register         # -> data/interim/register_clean.parquet
 uv run treewatch inventory-media        # -> manifests/media.csv (add --exif-csv manifests/exif_raw.csv to skip exiftool)
 uv run treewatch group-visits           # -> manifests/visits.csv, reads manifests/visit_overrides.csv
 uv run treewatch review-visits          # -> data/interim/visit_review.html
-uv run treewatch match-candidates       # -> data/interim/match_review.html
+uv run treewatch match-candidates       # -> data/interim/match_review.html (form, pre-filled from tree_matches.csv)
 uv run treewatch tree-matches-template  # -> data/interim/tree_matches_template.csv
+uv run treewatch check-matches          # validates manifests/tree_matches.csv, writes nothing
 ```
 
 Each command has `--help`. Re-running a stage after adding photos regenerates everything downstream.
 
-**Visits.** A visit is all files of one tree. A new visit starts after a gap over 120 s, with a photo after a video (capture routine: photos first, then one video), or after a photo-to-photo GPS jump over 60 m. Visits are flagged, never split, when their photos spread over 25 m, they have no video or no photo, more than 4 photos, or last over 5 minutes. Wrong splits are fixed in `manifests/visit_overrides.csv` (`media_id, action, note`; action is `new_visit`, `same_visit` or `exclude`).
+**Visits.** A visit is all files of one tree. A new visit starts after a gap over 120 s, with a photo after a video (capture routine: photos first, then one video), or after a photo-to-photo GPS jump over 60 m. Visits are flagged, never split, when their photos spread over 25 m, they have no video or no photo, more than 4 photos, or last over 5 minutes. Wrong splits are fixed in `manifests/visit_overrides.csv` (`media_id, action, note, join_media_id`; action is `new_visit`, `same_visit`, `exclude`, or `join`, which puts a file into the visit of `join_media_id` when two trees were photographed alternately). The manual review found that a closing photo after the video was common, which the rule splits off; 129 overrides from that review give 135 visits.
 
-**Matching.** The match review page shows each visit's thumbnails, the register trees within 50 m of the median photo position and a map. Copy the template to `manifests/tree_matches.csv` and record `baum_id` and `confidence` (`sure`, `unsure`, `no_tree`) per visit.
+**Matching.** The match review page is an offline form with one card per visit: thumbnails (click to open the original), the genera within 50 m of the median photo position, the candidate register trees, and a map with street and satellite layers whose numbered markers match the table. For each visit, pick a tree or type another `BAUM_ID`, and set the confidence:
+
+| Confidence | Meaning |
+|---|---|
+| `sure` | This is the tree |
+| `genus_only` | The genus is certain but not which tree; only the genus is used as a label |
+| `unsure` | A best guess; not used for training |
+| `no_tree` | No register tree fits (for example, trees not in the city register) |
+
+For a `no_tree` visit, **owner genus** records the genus identified by hand, spelled as in the register. Scores are computed only on register-matched trees; trees with an owner genus may only add training data.
+
+Choices are saved in the browser. **Download tree_matches.csv** writes all visits. Save the download as `manifests/tree_matches.csv` and run `treewatch check-matches`.
 
 ## Data
 
@@ -86,8 +98,8 @@ Each command has `--help`. Re-running a stage after adding photos regenerates ev
 
 | Proposal said | Now | Why |
 |---|---|---|
-| 1,500 to 3,000 photos of 800 to 1,500 trees, 20 genera | About 105 trees, 245 photos + 103 videos; classes = genera with at least 5 trees | Lecturer's A1 feedback: start with about 100 trees |
-| Labels automatic from GPS + compass, ambiguous photos discarded | Visits matched by hand from a GPS shortlist; only sure matches used | The phone stores no compass heading; the nearest register tree was wrong for the first test photo (10th nearest), and photo GPS jumps 25 to 60 m in parks. The proposal's risk section already planned hand checks; they became the main method |
+| 1,500 to 3,000 photos of 800 to 1,500 trees, 20 genera | 135 visits (245 photos + 103 videos): 68 register trees, plus 53 trees outside the register with a genus identified by hand; classes = genera with at least 5 register trees | Lecturer's A1 feedback: start with about 100 trees |
+| Labels automatic from GPS + compass, ambiguous photos discarded | Visits matched by hand from a GPS shortlist; register labels from `sure` matches (all labels) and `genus_only` matches (genus only); evaluation on register trees only | The phone stores no compass heading; the nearest register tree was wrong for the first test photo (10th nearest), and photo GPS jumps 25 to 60 m in parks. The proposal's risk section already planned hand checks; they became the main method |
 | Mapillary summer images | Not used in A2 | Only needed for the vitality stretch goal |
 | Split by tree and by area (one district held out) | Split by tree; grouped cross-validation | Two walks are too few for a district hold-out; planned again once more walks exist |
 | Fine-tuned backbone with multi-task heads (genus, species, circumference, height, crown, age) | Frozen features first, then fine-tuning; genus is the headline, circumference and height secondary; species, crown and age later | About 100 trees are too few to fine-tune many heads at once (overfitting); one change at a time (L05) |

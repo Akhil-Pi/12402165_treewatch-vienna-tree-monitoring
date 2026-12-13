@@ -1,0 +1,136 @@
+visit_id,baum_id,confidence,notes,owner_genus
+v_20261105_093214,148638,sure,,
+v_20261105_093438,286262,genus_only,,
+v_20261105_093643,148633,sure,,
+v_20261105_093808,179160,sure,,
+v_20261105_093921,240563,genus_only,,
+v_20261105_094106,179159,genus_only,,
+v_20261105_094236,,no_tree,,
+v_20261105_094523,148614,sure,,
+v_20261105_094623,179156,sure,,
+v_20261105_094753,,no_tree,,
+v_20261105_094843,368271,sure,,
+v_20261105_095006,,no_tree,,
+v_20261105_095058,,no_tree,Acer saccharinum / Silberahorn or Acer rubrum / Acer × freemanii,Acer
+v_20261105_095149,,no_tree,Gewöhnlicher Spindelstrauch,Euonymus
+v_20261105_095315,286228,genus_only,,
+v_20261105_095409,286233,sure,,
+v_20261105_095505,,no_tree,,
+v_20261105_095601,286236,genus_only,,
+v_20261105_100049,44354,genus_only,,
+v_20261105_100131,44351,genus_only,,
+v_20261105_100216,44350,genus_only,,
+v_20261105_100341,43761,genus_only,,
+v_20261105_100442,43498,genus_only,,
+v_20261105_100516,240262,genus_only,,
+v_20261105_100619,139704,sure,,
+v_20261105_100827,184248,genus_only,,
+v_20261105_101054,,no_tree,,Pinus
+v_20261105_101230,156166,genus_only,,
+v_20261105_101441,43783,genus_only,,
+v_20261105_101555,,no_tree,Fagus sylvatica or Carpinus betulus,
+v_20261105_101645,43520,genus_only,,
+v_20261105_101820,28197,genus_only,,
+v_20261105_102033,,no_tree,Robinia pseudoacacia or Styphnolobium japonicum,
+v_20261105_102306,219801,sure,,
+v_20261105_102359,219805,sure,,
+v_20261105_103054,,no_tree,Carpinus betulus,Carpinus
+v_20261105_103123,,no_tree,Carpinus betulus,Carpinus
+v_20261105_105120,401109,genus_only,,
+v_20261105_105243,401148,genus_only,,
+v_20261105_105331,401144,sure,,
+v_20261105_105413,401137,genus_only,,
+v_20261105_105421,401146,genus_only,,
+v_20261105_105457,,,,
+v_20261105_105529,401116,sure,,
+v_20261105_105605,401131,sure,,
+v_20261105_105653,401132,genus_only,,
+v_20261105_105738,401130,genus_only,,
+v_20261105_105832,401143,genus_only,,
+v_20261105_110035,401199,genus_only,,
+v_20261105_110044,401198,genus_only,,
+v_20261105_110137,401199,genus_only,,
+v_20261105_110630,,no_tree,Tilia,Tilia
+v_20261105_110652,,no_tree,Tilia,Tilia
+v_20261105_110720,,no_tree,Quercus,Quercus
+v_20261105_110859,,,lone video between visits v_20261105_110720 and v_20261105_110916,
+v_20261105_110916,,no_tree,Quercus,Quercus
+v_20261105_110932,,no_tree,Quercus,Quercus
+v_20261105_110958,,no_tree,,Quercus
+v_20261105_111039,,no_tree,Acer,Acer
+v_20261105_111301,,no_tree,Populus (poplar / Pappel),Populus
+v_20261105_111619,,no_tree,Platanus,Platanus
+v_20261105_111702,,no_tree,Pyrus,Pyrus
+v_20261105_111743,,no_tree,Platanus,Platanus
+v_20261105_111847,,no_tree,Aesculus,Aesculus
+v_20261105_112002,,no_tree,Populus,Populus
+v_20261105_112228,,no_tree,Robinia,Robinia
+v_20261105_112450,,no_tree,Populus,Populus
+v_20261105_112554,,no_tree,Quercus,Quercus
+v_20261105_112654,,no_tree,Populus,Populus
+v_20261105_112746,,no_tree,Salix,Salix
+v_20261105_112839,,no_tree,Acer,Acer
+v_20261105_112852,,no_tree,Acer,Acer
+v_20261105_112940,,no_tree,Populus,Populus
+v_20261105_113017,,no_tree,Populus,Populus
+v_20261105_113142,,no_tree,Populus,Populus
+v_20261105_113244,,no_tree,Populus,Populus
+v_20261105_113521,,no_tree,Populus,Populus
+v_20261105_113615,,no_tree,Ulmus,Ulmus
+v_20261108_112652,231132,sure,,
+v_20261108_112724,,no_tree,Catalpa,Catalpa
+v_20261108_112819,,no_tree,Pinus,Pinus
+v_20261108_112903,58065,genus_only,,
+v_20261108_113007,126611,genus_only,,
+v_20261108_113249,,no_tree,Tilia,Tilia
+v_20261108_113643,,no_tree,Catalpa,Catalpa
+v_20261108_113735,,no_tree,Acer,Acer
+v_20261108_113822,,no_tree,Styphnolobium (register: Sophora),Sophora
+v_20261108_113851,,no_tree,Styphnolobium (register: Sophora),Sophora
+v_20261108_113917,,no_tree,Acer,Acer
+v_20261108_113958,,no_tree,Celtis,Celtis
+v_20261108_114051,,no_tree,Celtis,Celtis
+v_20261108_114215,,no_tree,Celtis,Celtis
+v_20261108_114553,,no_tree,Pinus,Pinus
+v_20261108_114724,,no_tree,Pinus,Pinus
+v_20261108_114906,,no_tree,Styphnolobium or Fraxinus,
+v_20261108_115126,,no_tree,Sorbus,Sorbus
+v_20261108_115201,,no_tree,Fraxinus,Fraxinus
+v_20261108_115308,,no_tree,Aesculus,Aesculus
+v_20261108_115722,33539,genus_only,,
+v_20261108_115820,26955,genus_only,,
+v_20261108_120124,33539,genus_only,"one of 33539, 33545, 33542, 26955, 26959",
+v_20261108_120138,,no_tree,Styphnolobium (register: Sophora),Sophora
+v_20261108_120427,,no_tree,Celtis,Celtis
+v_20261108_120443,,no_tree,Celtis,Celtis
+v_20261108_120520,,no_tree,Quercus,Quercus
+v_20261108_120714,,no_tree,Celtis,Celtis
+v_20261108_122414,215908,genus_only,,
+v_20261108_122425,215878,genus_only,,
+v_20261108_122537,215898,genus_only,,
+v_20261108_122702,215927,genus_only,,
+v_20261108_122735,215928,sure,,
+v_20261108_122921,215887,sure,,
+v_20261108_123105,215901,genus_only,,
+v_20261108_123140,215925,genus_only,,
+v_20261108_123229,216533,genus_only,,
+v_20261108_123305,216441,genus_only,"one of 216441, 216440, 216439",
+v_20261108_123338,216541,genus_only,,
+v_20261108_123355,216536,genus_only,"one of 216536, 216539",
+v_20261108_123431,,no_tree,Chamaecyparis or Cupressus,
+v_20261108_123521,216528,genus_only,,
+v_20261108_123544,216527,genus_only,,
+v_20261108_123609,216550,genus_only,,
+v_20261108_123637,216525,genus_only,,
+v_20261108_123740,216543,genus_only,,
+v_20261108_123820,216522,genus_only,,
+v_20261108_125559,147574,genus_only,,
+v_20261108_125616,147580,genus_only,,
+v_20261108_125737,,no_tree,Picea or Abies,
+v_20261108_125755,147524,genus_only,,
+v_20261108_125857,147541,genus_only,,
+v_20261108_125922,147524,genus_only,,
+v_20261108_125943,147568,genus_only,,
+v_20261108_130119,,no_tree,Cedrus,Cedrus
+v_20261108_130206,258324,genus_only,,
+v_20261108_130301,147573,genus_only,,

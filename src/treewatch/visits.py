@@ -2,7 +2,8 @@
 
 Ported from notebooks/03_tree_visits.ipynb. The notebook split on GPS moves over 15 m,
 but photo GPS of one tree jumps 25 to 60 m in parks, so here GPS is only a safety net
-and the capture routine (photos first, then one video) does most of the work.
+and the capture routine (photos first, then one video) does most of the work. The owner's
+review showed a closing photo after the video is common too; overrides correct those visits.
 """
 
 from dataclasses import dataclass
@@ -14,8 +15,11 @@ import pandas as pd
 from treewatch.geo import distance_metres
 from treewatch.register import check_required_columns
 
-OVERRIDE_ACTIONS = {"new_visit", "same_visit", "exclude"}
+OVERRIDE_ACTIONS = {"new_visit", "same_visit", "exclude", "join"}
 OVERRIDE_COLUMNS = ["media_id", "action", "note"]
+# Optional column: the file whose visit a "join" file belongs to. Needed when the owner
+# photographed two trees alternately, so one visit's files are not contiguous in time.
+JOIN_TARGET_COLUMN = "join_media_id"
 
 REASON_FIRST_FILE = "first file of walk"
 REASON_LONG_GAP = "long gap"
@@ -100,9 +104,11 @@ def new_visit_reasons(media: pd.DataFrame, rules: VisitGroupingRules) -> pd.Seri
 def load_overrides(path: Path) -> pd.DataFrame:
     """Read the owner's visit_overrides.csv; a missing file means no overrides."""
     if not path.exists():
-        return pd.DataFrame(columns=OVERRIDE_COLUMNS)
+        return pd.DataFrame(columns=[*OVERRIDE_COLUMNS, JOIN_TARGET_COLUMN])
     overrides = pd.read_csv(path, dtype=str).fillna("")
     check_required_columns(overrides, OVERRIDE_COLUMNS, str(path))
+    if JOIN_TARGET_COLUMN not in overrides.columns:
+        overrides[JOIN_TARGET_COLUMN] = ""
     return overrides
 
 
@@ -119,6 +125,28 @@ def validate_overrides(overrides: pd.DataFrame, media: pd.DataFrame) -> None:
     duplicated = overrides.loc[overrides["media_id"].duplicated(), "media_id"].tolist()
     if duplicated:
         raise ValueError(f"more than one override for: {duplicated}")
+    validate_join_targets(overrides, media)
+
+
+def validate_join_targets(overrides: pd.DataFrame, media: pd.DataFrame) -> None:
+    """A join needs a target that is a kept, non-join file; other actions take no target."""
+    targets = overrides.get(JOIN_TARGET_COLUMN, pd.Series("", index=overrides.index))
+    is_join = overrides["action"] == "join"
+    stray_targets = overrides.loc[~is_join & (targets != ""), "media_id"].tolist()
+    if stray_targets:
+        raise ValueError(f"{JOIN_TARGET_COLUMN} is only for action join: {stray_targets}")
+    missing_targets = overrides.loc[is_join & (targets == ""), "media_id"].tolist()
+    if missing_targets:
+        raise ValueError(f"join needs a {JOIN_TARGET_COLUMN}: {missing_targets}")
+    unknown_targets = sorted(set(targets[is_join]) - set(media["media_id"]))
+    if unknown_targets:
+        raise ValueError(f"join targets that are not in media.csv: {unknown_targets}")
+    action_of = overrides.set_index("media_id")["action"]
+    bad_targets = sorted(
+        target for target in targets[is_join] if action_of.get(target) in {"join", "exclude"}
+    )
+    if bad_targets:
+        raise ValueError(f"join targets must not be joined or excluded themselves: {bad_targets}")
 
 
 def group_visits(
@@ -137,19 +165,34 @@ def group_visits(
     reasons = new_visit_reasons(media, rules)
     actions = media["media_id"].map(overrides.set_index("media_id")["action"])
 
-    joins_first_of_walk = (actions == "same_visit") & (reasons == REASON_FIRST_FILE)
+    joins_first_of_walk = actions.isin({"same_visit", "join"}) & (reasons == REASON_FIRST_FILE)
     if joins_first_of_walk.any():
         raise ValueError(
-            "same_visit cannot apply to the first file of a walk: "
+            "same_visit and join cannot apply to the first file of a walk: "
             f"{media.loc[joins_first_of_walk, 'media_id'].tolist()}"
         )
+    is_join = actions == "join"
     reasons = reasons.mask(actions == "new_visit", REASON_OVERRIDE)
     reasons = reasons.mask(actions == "same_visit", "")
+    # A joined file neither starts a visit nor counts towards the one running at its
+    # time; it takes the visit number of its target instead.
+    reasons = reasons.mask(is_join, "")
 
     # Number visits before dropping excluded files, so that an excluded first file
     # passes its visit (and the reason it started) on to the next file instead of
     # merging that file into the previous visit.
     visit_number = (reasons != "").cumsum()
+    if is_join.any():
+        join_targets = media["media_id"].map(overrides.set_index("media_id")[JOIN_TARGET_COLUMN])
+        number_of_file = pd.Series(visit_number.to_numpy(), index=media["media_id"])
+        walk_of_file = pd.Series(media["walk_date"].to_numpy(), index=media["media_id"])
+        cross_walk = is_join & (join_targets.map(walk_of_file) != media["walk_date"])
+        if cross_walk.any():
+            raise ValueError(
+                "join targets must be on the same walk: "
+                f"{media.loc[cross_walk, 'media_id'].tolist()}"
+            )
+        visit_number = visit_number.mask(is_join, join_targets.map(number_of_file)).astype(int)
     visit_reason = reasons.groupby(visit_number).transform("first")
     kept = actions != "exclude"
     visits = media.loc[kept, ["media_id", "walk_date", "media_kind", "lens"]].copy()

@@ -5,6 +5,7 @@ from treewatch.visits import (
     VisitFlagRules,
     VisitGroupingRules,
     group_visits,
+    load_overrides,
     summarise_visits,
 )
 
@@ -135,6 +136,71 @@ def test_unknown_override_action_fails_loudly():
 def test_override_for_unknown_file_fails_loudly():
     with pytest.raises(ValueError, match="not in media.csv"):
         group_visits(make_media(("photo", 0, 0)), overrides(("nope.jpg", "exclude", "")))
+
+
+def join_overrides(*rows):
+    return pd.DataFrame(rows, columns=["media_id", "action", "note", "join_media_id"])
+
+
+def test_join_groups_interleaved_files_of_two_trees():
+    # Tree A: f00, f02, f03 (video); tree B: f01 photographed in between.
+    media = make_media(("photo", 0, 0), ("photo", 10, 0), ("photo", 20, 0), ("video", 30, 0))
+    visits = group_visits(
+        media,
+        join_overrides(
+            ("f01.jpg", "new_visit", "tree B", ""),
+            ("f02.jpg", "join", "tree A", "f00.jpg"),
+            ("f03.mp4", "join", "tree A", "f00.jpg"),
+        ),
+    )
+    assert visit_ids(visits) == ["v_f00", "v_f01", "v_f00", "v_f00"]
+    assert visits["position_in_visit"].tolist() == [1, 1, 2, 3]
+    assert visits["new_visit_reason"].tolist() == ["first file of walk", "override", "", ""]
+
+
+def test_files_after_a_join_continue_the_running_visit():
+    media = make_media(("photo", 0, 0), ("photo", 10, 0), ("photo", 20, 0), ("photo", 30, 0))
+    visits = group_visits(
+        media,
+        join_overrides(
+            ("f01.jpg", "new_visit", "", ""),
+            ("f02.jpg", "join", "", "f00.jpg"),
+        ),
+    )
+    assert visit_ids(visits) == ["v_f00", "v_f01", "v_f00", "v_f01"]
+
+
+def test_load_overrides_accepts_files_without_join_column(tmp_path):
+    path = tmp_path / "visit_overrides.csv"
+    path.write_text("media_id,action,note\nf00.jpg,exclude,blurred\n", encoding="utf-8")
+    assert load_overrides(path)["join_media_id"].tolist() == [""]
+
+
+@pytest.mark.parametrize(
+    ("rows", "message"),
+    [
+        ([("f01.jpg", "join", "", "")], "join needs a join_media_id"),
+        ([("f01.jpg", "join", "", "nope.jpg")], "join targets that are not in media.csv"),
+        ([("f01.jpg", "exclude", "", "f00.jpg")], "only for action join"),
+        (
+            [("f00.jpg", "exclude", "", ""), ("f01.jpg", "join", "", "f00.jpg")],
+            "must not be joined or excluded",
+        ),
+        ([("f00.jpg", "join", "", "f01.jpg")], "first file of a walk"),
+    ],
+)
+def test_invalid_joins_fail_loudly(rows, message):
+    media = make_media(("photo", 0, 0), ("photo", 10, 0))
+    with pytest.raises(ValueError, match=message):
+        group_visits(media, join_overrides(*rows))
+
+
+def test_join_across_walks_fails_loudly():
+    media = make_media(
+        ("photo", 0, 0), ("photo", 10, 0, "2026-11-08"), ("photo", 20, 0, "2026-11-08")
+    )
+    with pytest.raises(ValueError, match="same walk"):
+        group_visits(media, join_overrides(("f02.jpg", "join", "", "f00.jpg")))
 
 
 def test_flags():
