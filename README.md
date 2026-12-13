@@ -2,7 +2,7 @@
 
 **Street-Level Tree Canopy and Vitality Monitoring with Deep Learning**
 
-Akhil Pillai (12402165) · Applied Deep Learning, TU Wien, WS2026
+Akhil Pillai (12402165)
 
 ---
 
