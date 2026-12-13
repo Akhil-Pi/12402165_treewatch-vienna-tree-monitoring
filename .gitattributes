@@ -3,3 +3,5 @@
 manifests/exif_raw.csv text eol=lf
 manifests/media.csv text eol=lf
 manifests/visits.csv text eol=lf
+manifests/frames.csv text eol=lf
+manifests/labelled_samples.csv text eol=lf
