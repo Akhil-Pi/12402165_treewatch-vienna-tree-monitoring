@@ -5,7 +5,8 @@ repository root, so run the commands from there.
 """
 
 import argparse
-from pathlib import Path
+import os
+from pathlib import Path, PurePath
 
 import pandas as pd
 
@@ -116,6 +117,12 @@ def run_match_candidates(arguments: argparse.Namespace) -> None:
     positions = matching.visit_positions(visit_table, media_table)
     candidates = matching.find_candidate_trees(positions, clean_register, arguments.radius_metres)
     thumbnails = prepare_thumbnails(media_table, arguments.thumbnail_directory)
+    existing_matches = None
+    if arguments.tree_matches_csv.exists():
+        existing_matches = matching.read_tree_matches(arguments.tree_matches_csv)
+        print(f"pre-filled from {arguments.tree_matches_csv}")
+    # Links to the original files are relative to the page, so the page works offline.
+    repository_root_from_page = PurePath(os.path.relpath(".", arguments.output.parent)).as_posix()
     page = review_pages.render_match_review(
         summary,
         visit_table,
@@ -124,6 +131,9 @@ def run_match_candidates(arguments: argparse.Namespace) -> None:
         candidates,
         arguments.radius_metres,
         thumbnails,
+        existing_matches,
+        repository_root_from_page,
+        clean_register["genus"].dropna().unique().tolist(),
     )
     per_visit = candidates.groupby("visit_id").size().reindex(summary["visit_id"], fill_value=0)
     print(
@@ -145,6 +155,32 @@ def run_tree_matches_template(arguments: argparse.Namespace) -> None:
         f"{len(template)} visits; wrote {arguments.output}. "
         f"Copy it to {OWNER_TREE_MATCHES_CSV} and fill it in."
     )
+
+
+def run_check_matches(arguments: argparse.Namespace) -> None:
+    media_table = media.read_media_table(arguments.media_csv)
+    visit_table = visits.read_visit_table(arguments.visits_csv)
+    clean_register = pd.read_parquet(arguments.clean_register)
+    matches = matching.read_tree_matches(arguments.tree_matches_csv)
+    positions = matching.visit_positions(visit_table, media_table)
+    candidates = matching.find_candidate_trees(positions, clean_register, arguments.radius_metres)
+    errors, warnings = matching.validate_tree_matches(
+        matches, visit_table, clean_register, candidates
+    )
+
+    visit_count = visit_table["visit_id"].nunique()
+    done = int(matching.is_match_complete(matches).sum())
+    counts = matches["confidence"].replace("", "(not set)").value_counts().to_dict()
+    print(f"{done} of {visit_count} visits done; confidence: {counts}")
+    owner_genera = matches.loc[matches["owner_genus"] != "", "owner_genus"]
+    print(f"owner genus on {len(owner_genera)} rows: {owner_genera.value_counts().to_dict()}")
+    for warning in warnings:
+        print(f"warning: {warning}")
+    for error in errors:
+        print(f"error: {error}")
+    if errors:
+        raise SystemExit(f"{len(errors)} errors in {arguments.tree_matches_csv}")
+    print(f"no errors in {arguments.tree_matches_csv}")
 
 
 def add_visit_inputs(command: argparse.ArgumentParser) -> None:
@@ -207,8 +243,26 @@ def build_parser() -> argparse.ArgumentParser:
     match_candidates.add_argument(
         "--radius-metres", type=float, default=matching.CANDIDATE_RADIUS_METRES
     )
+    match_candidates.add_argument(
+        "--tree-matches-csv",
+        type=Path,
+        default=OWNER_TREE_MATCHES_CSV,
+        help="pre-fill the form from this file if it exists (read only)",
+    )
     match_candidates.add_argument("--output", type=Path, default=DEFAULT_MATCH_REVIEW)
     match_candidates.set_defaults(handler=run_match_candidates)
+
+    check_matches = commands.add_parser(
+        "check-matches", help="validate tree_matches.csv against visits and the register"
+    )
+    check_matches.add_argument("--media-csv", type=Path, default=DEFAULT_MEDIA_CSV)
+    check_matches.add_argument("--visits-csv", type=Path, default=DEFAULT_VISITS_CSV)
+    check_matches.add_argument("--clean-register", type=Path, default=DEFAULT_CLEAN_REGISTER)
+    check_matches.add_argument("--tree-matches-csv", type=Path, default=OWNER_TREE_MATCHES_CSV)
+    check_matches.add_argument(
+        "--radius-metres", type=float, default=matching.CANDIDATE_RADIUS_METRES
+    )
+    check_matches.set_defaults(handler=run_check_matches)
 
     template = commands.add_parser(
         "tree-matches-template", help="empty tree_matches table with one row per visit"
