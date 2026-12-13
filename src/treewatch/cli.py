@@ -10,7 +10,17 @@ from pathlib import Path, PurePath
 
 import pandas as pd
 
-from treewatch import matching, media, register, review_pages, visits
+from treewatch import (
+    baselines,
+    dataset,
+    frames,
+    matching,
+    media,
+    register,
+    reports,
+    review_pages,
+    visits,
+)
 
 DEFAULT_REGISTER_CSV = Path("data/register/BAUMKATOGD.csv")
 DEFAULT_CLEAN_REGISTER = Path("data/interim/register_clean.parquet")
@@ -24,6 +34,14 @@ DEFAULT_MATCH_REVIEW = Path("data/interim/match_review.html")
 DEFAULT_TREE_MATCHES_TEMPLATE = Path("data/interim/tree_matches_template.csv")
 # The owner's file; code only reads it and never writes to this path.
 OWNER_TREE_MATCHES_CSV = Path("manifests/tree_matches.csv")
+DEFAULT_FRAME_DIRECTORY = Path("data/interim/frames")
+DEFAULT_FRAMES_CSV = Path("manifests/frames.csv")
+DEFAULT_SAMPLES_CSV = Path("manifests/labelled_samples.csv")
+DEFAULT_FEATURE_CACHE = Path("data/interim/features/handcrafted.parquet")
+DEFAULT_RUNS_DIRECTORY = Path("runs")
+DEFAULT_BASELINE_METRICS = Path("runs/baselines/metrics.csv")
+DEFAULT_DATASET_REPORT = Path("reports/dataset.md")
+DEFAULT_RESULTS_REPORT = Path("reports/results.md")
 
 
 def ensure_parent_directory(path: Path) -> None:
@@ -183,6 +201,114 @@ def run_check_matches(arguments: argparse.Namespace) -> None:
     print(f"no errors in {arguments.tree_matches_csv}")
 
 
+def load_valid_tree_matches(arguments: argparse.Namespace):
+    """tree_matches.csv plus the tables it refers to; fails on any validation error."""
+    media_table = media.read_media_table(arguments.media_csv)
+    visit_table = visits.read_visit_table(arguments.visits_csv)
+    clean_register = pd.read_parquet(arguments.clean_register)
+    matches = matching.read_tree_matches(arguments.tree_matches_csv)
+    positions = matching.visit_positions(visit_table, media_table)
+    candidates = matching.find_candidate_trees(
+        positions, clean_register, matching.CANDIDATE_RADIUS_METRES
+    )
+    errors, _ = matching.validate_tree_matches(matches, visit_table, clean_register, candidates)
+    if errors:
+        raise SystemExit(
+            f"{len(errors)} errors in {arguments.tree_matches_csv}; run treewatch check-matches"
+        )
+    return matches, media_table, visit_table, clean_register, positions
+
+
+def run_extract_frames(arguments: argparse.Namespace) -> None:
+    media_table = media.read_media_table(arguments.media_csv)
+    videos = media_table[media_table["media_kind"] == "video"]
+    rules = frames.FrameSelectionRules(
+        max_frames_per_video=arguments.max_frames, min_sharpness=arguments.min_sharpness
+    )
+    frame_table = frames.extract_frames(videos, Path("."), arguments.frame_directory, rules)
+    ensure_parent_directory(arguments.output)
+    frame_table.to_csv(arguments.output, index=False, lineterminator="\n")
+    per_video = frame_table.groupby("media_id").size().reindex(videos["media_id"], fill_value=0)
+    print(
+        f"{len(frame_table)} frames from {len(videos)} videos; per video: "
+        f"min {per_video.min()}, median {per_video.median():g}, max {per_video.max()}"
+    )
+    print(
+        "kept-frame sharpness quantiles (10/50/90%):",
+        frame_table["sharpness"].quantile([0.1, 0.5, 0.9]).round(1).tolist(),
+    )
+    print(f"wrote {arguments.output} and images under {arguments.frame_directory}")
+
+
+def run_build_dataset(arguments: argparse.Namespace) -> None:
+    matches, media_table, visit_table, clean_register, _ = load_valid_tree_matches(arguments)
+    frame_table = pd.read_csv(arguments.frames_csv)
+    samples = dataset.build_samples(matches, visit_table, media_table, frame_table, clean_register)
+    ensure_parent_directory(arguments.output)
+    samples.to_csv(arguments.output, index=False, lineterminator="\n")
+    trees = samples.drop_duplicates("tree_id")
+    print(f"{len(samples)} samples of {len(trees)} trees")
+    print("trees by label source:", trees["label_source"].value_counts().to_dict())
+    print(
+        "register trees by split:",
+        trees.loc[trees["label_source"] == "register", "split"].value_counts().to_dict(),
+    )
+    print("classes:", dataset.classes_from_samples(samples))
+    print(
+        pd.crosstab(trees["genus_class"], trees["split"]).to_string(),
+    )
+    print(f"wrote {arguments.output}")
+
+
+def run_baselines(arguments: argparse.Namespace) -> None:
+    samples = dataset.read_samples(arguments.samples_csv)
+    clean_register = pd.read_parquet(arguments.clean_register)
+    classes = dataset.classes_from_samples(samples)
+    features = None
+    if not arguments.no_image_features:
+        development = baselines.evaluation_images(baselines.development_samples(samples))
+        features = baselines.load_features(
+            development["image_path"].tolist(), arguments.feature_cache
+        )
+    metrics = baselines.run_baselines(samples, clean_register, classes, features)
+    ensure_parent_directory(arguments.output)
+    metrics.to_csv(arguments.output, index=False, lineterminator="\n")
+    pooled = metrics[metrics["fold"] == baselines.POOLED]
+    print(pooled.drop(columns="fold").round(3).to_string(index=False))
+    print(f"wrote {arguments.output}")
+
+
+def run_report_dataset(arguments: argparse.Namespace) -> None:
+    matches, _, _, clean_register, positions = load_valid_tree_matches(arguments)
+    samples = dataset.read_samples(arguments.samples_csv)
+    statistics = matching.match_statistics(matches, positions, clean_register)
+    report = reports.dataset_report(
+        samples, matches, statistics, clean_register, dataset.classes_from_samples(samples)
+    )
+    ensure_parent_directory(arguments.output)
+    arguments.output.write_text(report, encoding="utf-8")
+    print(f"wrote {arguments.output}")
+
+
+def run_report_results(arguments: argparse.Namespace) -> None:
+    metric_files = sorted(arguments.runs_directory.glob("*/metrics.csv"))
+    if not metric_files:
+        raise SystemExit(
+            f"no metrics.csv under {arguments.runs_directory}; run treewatch baselines"
+        )
+    metrics = pd.concat([pd.read_csv(path, dtype={"fold": str}) for path in metric_files])
+    ensure_parent_directory(arguments.output)
+    arguments.output.write_text(reports.results_report(metrics), encoding="utf-8")
+    print(f"wrote {arguments.output} from {len(metric_files)} metrics files")
+
+
+def add_match_inputs(command: argparse.ArgumentParser) -> None:
+    command.add_argument("--media-csv", type=Path, default=DEFAULT_MEDIA_CSV)
+    command.add_argument("--visits-csv", type=Path, default=DEFAULT_VISITS_CSV)
+    command.add_argument("--clean-register", type=Path, default=DEFAULT_CLEAN_REGISTER)
+    command.add_argument("--tree-matches-csv", type=Path, default=OWNER_TREE_MATCHES_CSV)
+
+
 def add_visit_inputs(command: argparse.ArgumentParser) -> None:
     command.add_argument("--media-csv", type=Path, default=DEFAULT_MEDIA_CSV)
     command.add_argument("--visits-csv", type=Path, default=DEFAULT_VISITS_CSV)
@@ -270,6 +396,49 @@ def build_parser() -> argparse.ArgumentParser:
     template.add_argument("--visits-csv", type=Path, default=DEFAULT_VISITS_CSV)
     template.add_argument("--output", type=Path, default=DEFAULT_TREE_MATCHES_TEMPLATE)
     template.set_defaults(handler=run_tree_matches_template)
+
+    extract = commands.add_parser(
+        "extract-frames", help="save the sharpest frames of each video as training images"
+    )
+    extract.add_argument("--media-csv", type=Path, default=DEFAULT_MEDIA_CSV)
+    extract.add_argument("--frame-directory", type=Path, default=DEFAULT_FRAME_DIRECTORY)
+    extract.add_argument("--max-frames", type=int, default=frames.MAX_FRAMES_PER_VIDEO)
+    extract.add_argument("--min-sharpness", type=float, default=frames.MIN_SHARPNESS)
+    extract.add_argument("--output", type=Path, default=DEFAULT_FRAMES_CSV)
+    extract.set_defaults(handler=run_extract_frames)
+
+    build = commands.add_parser(
+        "build-dataset", help="labelled samples with splits and folds from the matches"
+    )
+    add_match_inputs(build)
+    build.add_argument("--frames-csv", type=Path, default=DEFAULT_FRAMES_CSV)
+    build.add_argument("--output", type=Path, default=DEFAULT_SAMPLES_CSV)
+    build.set_defaults(handler=run_build_dataset)
+
+    baseline = commands.add_parser(
+        "baselines", help="baseline metrics on the cross-validation folds (never the test split)"
+    )
+    baseline.add_argument("--samples-csv", type=Path, default=DEFAULT_SAMPLES_CSV)
+    baseline.add_argument("--clean-register", type=Path, default=DEFAULT_CLEAN_REGISTER)
+    baseline.add_argument("--feature-cache", type=Path, default=DEFAULT_FEATURE_CACHE)
+    baseline.add_argument(
+        "--no-image-features", action="store_true", help="skip B2 (no image is read)"
+    )
+    baseline.add_argument("--output", type=Path, default=DEFAULT_BASELINE_METRICS)
+    baseline.set_defaults(handler=run_baselines)
+
+    report_dataset = commands.add_parser("report-dataset", help="write reports/dataset.md")
+    add_match_inputs(report_dataset)
+    report_dataset.add_argument("--samples-csv", type=Path, default=DEFAULT_SAMPLES_CSV)
+    report_dataset.add_argument("--output", type=Path, default=DEFAULT_DATASET_REPORT)
+    report_dataset.set_defaults(handler=run_report_dataset)
+
+    report_results = commands.add_parser(
+        "report-results", help="write reports/results.md from every runs/*/metrics.csv"
+    )
+    report_results.add_argument("--runs-directory", type=Path, default=DEFAULT_RUNS_DIRECTORY)
+    report_results.add_argument("--output", type=Path, default=DEFAULT_RESULTS_REPORT)
+    report_results.set_defaults(handler=run_report_results)
 
     return parser
 

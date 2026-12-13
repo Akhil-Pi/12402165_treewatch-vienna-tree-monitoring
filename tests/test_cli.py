@@ -11,6 +11,11 @@ PIPELINE_COMMANDS = [
     "review-visits",
     "match-candidates",
     "tree-matches-template",
+    "extract-frames",
+    "build-dataset",
+    "baselines",
+    "report-dataset",
+    "report-results",
 ]
 
 
@@ -99,3 +104,30 @@ def test_check_matches_fails_on_an_invalid_file(tmp_path):
     arguments = write_check_matches_inputs(tmp_path, [("v_a", "999", "sure", "")])
     with pytest.raises(SystemExit, match="1 errors"):
         main(arguments)
+
+
+def test_report_results_reads_every_metrics_file(tmp_path):
+    for run in ["baselines", "frozen_features"]:
+        (tmp_path / "runs" / run).mkdir(parents=True)
+        pd.DataFrame(
+            {
+                "baseline": [run, run, run],
+                "task": "genus",
+                "fold": ["0", "1", "pooled"],
+                "metric": "macro_f1",
+                "value": [0.2, 0.4, 0.3],
+                "ci_low": [None, None, 0.1],
+                "ci_high": [None, None, 0.5],
+                "trees": [5, 5, 10],
+            }
+        ).to_csv(tmp_path / "runs" / run / "metrics.csv", index=False)
+    output = tmp_path / "results.md"
+    main(["report-results", "--runs-directory", str(tmp_path / "runs"), "--output", str(output)])
+    report = output.read_text(encoding="utf-8")
+    assert "| baseline | trees | macro_f1 |" in report
+    assert "| frozen_features | 10 | 0.300 ± 0.100 (pooled 0.300 [0.100, 0.500]) |" in report
+
+
+def test_report_results_without_metrics_is_an_error(tmp_path):
+    with pytest.raises(SystemExit, match="no metrics.csv"):
+        main(["report-results", "--runs-directory", str(tmp_path)])

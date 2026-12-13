@@ -12,6 +12,10 @@ dependencies = [
     "pandas",
     "pillow",
     "pyarrow",
+    "scikit-image>=0.26.0",
+    # Below 1.10: Windows Smart App Control blocks some compiled 1.10.0 files (no reputation
+    # yet), which breaks every sklearn import on the owner's machine; 1.9.0 loads.
+    "scikit-learn>=1.9,<1.10",
 ]
 
 [project.scripts]

@@ -6,6 +6,7 @@ from treewatch.matching import (
     find_candidate_trees,
     genus_summary,
     is_match_complete,
+    match_statistics,
     read_tree_matches,
     tree_matches_template,
     validate_tree_matches,
@@ -193,3 +194,16 @@ def test_genus_summary_counts_and_trunk_ranges_most_common_first():
     assert genus_summary(candidates) == (
         "Platanus 2 (trunk 80-210 cm), Acer 1 (trunk 45 cm), Robinia 1 (trunk unknown)"
     )
+
+
+def test_match_statistics_give_distance_and_rank_among_all_register_trees():
+    register = make_register(5, 30, 400)  # trees 100, 101, 102
+    positions = pd.DataFrame(
+        {"visit_id": ["v_a"], "latitude": [north(0)], "longitude": [BASE_LONGITUDE]}
+    )
+    statistics = match_statistics(
+        matches(("v_a", "101", "sure", ""), ("v_b", "", "no_tree", "")), positions, register
+    )
+    assert statistics["baum_id"].tolist() == [101]
+    assert statistics["distance_rank"].tolist() == [2]
+    assert statistics["distance_m"].iloc[0] == pytest.approx(30, abs=0.1)

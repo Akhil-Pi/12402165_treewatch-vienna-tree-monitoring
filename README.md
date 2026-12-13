@@ -12,7 +12,7 @@ Take an ordinary phone photo of a street or park tree in Vienna and have a model
 
 ## Status
 
-The data pipeline runs from raw files to a match review page, as CLI commands with tests and CI. Matching visits to register trees by hand is next.
+The data pipeline runs from raw files to a labelled dataset with a fixed test split, grouped cross-validation folds and baselines, as CLI commands with tests and CI. Reports: [dataset](reports/dataset.md), [baseline results](reports/results.md). Deep-learning models are next.
 
 ## Architecture
 
@@ -32,12 +32,18 @@ flowchart LR
     VC --> MP[match-candidates] --> MR[(match_review.html)]
     RC --> MP
     VC --> TT[tree-matches-template]
-    MR -.-> TM[(tree_matches.csv<br/>gold labels, by hand)]
-    TM -.-> BD[build-dataset] -.-> LS[(labelled_samples.csv)]
-    LS -.-> BL[baselines and models] -.-> EV[evaluation per tree]
+    MR --> TM[(tree_matches.csv<br/>by hand)]
+    MC --> EF[extract-frames] --> FR[(frames.csv)]
+    TM --> BD[build-dataset] --> LS[(labelled_samples.csv)]
+    FR --> BD
+    RC --> BD
+    LS --> BL[baselines] --> MT[(runs/baselines/metrics.csv)]
+    MT --> RR[report-results] --> RES[(reports/results.md)]
+    LS --> RD[report-dataset] --> DS[(reports/dataset.md)]
+    LS -.-> DL[deep-learning models]
 
     classDef later stroke-dasharray: 5 5
-    class TM,BD,LS,BL,EV later
+    class DL later
 ```
 
 | Module | Role |
@@ -48,6 +54,12 @@ flowchart LR
 | `visits.py` | Group files into visits (`VisitGroupingRules`), overrides, review flags |
 | `matching.py` | Visit position, candidate register trees within 50 m, `tree_matches.csv` template |
 | `review_pages.py` | Thumbnail cache, visit and match review pages (folium maps) |
+| `frames.py` | Sharpest video frames (Laplacian variance, 8 per video) as extra training images |
+| `dataset.py` | Labelled samples: labels from the register via `BAUM_ID`, genus classes |
+| `splits.py` | Sticky test split (hash of `BAUM_ID`), 5 grouped, stratified folds |
+| `evaluation.py` | Per-tree aggregation, macro-F1, top-3, MAE, within-one, bootstrap intervals |
+| `baselines.py` | B0 majority, B1 register statistics, B2 colour + texture random forest |
+| `reports.py` | `reports/dataset.md` and `reports/results.md` |
 | `cli.py` | `treewatch <command>` |
 
 ## Quick start
@@ -69,6 +81,11 @@ uv run treewatch review-visits          # -> data/interim/visit_review.html
 uv run treewatch match-candidates       # -> data/interim/match_review.html (form, pre-filled from tree_matches.csv)
 uv run treewatch tree-matches-template  # -> data/interim/tree_matches_template.csv
 uv run treewatch check-matches          # validates manifests/tree_matches.csv, writes nothing
+uv run treewatch extract-frames         # -> manifests/frames.csv, images in data/interim/frames
+uv run treewatch build-dataset          # -> manifests/labelled_samples.csv (splits and folds)
+uv run treewatch baselines              # -> runs/baselines/metrics.csv (never reads the test split)
+uv run treewatch report-dataset         # -> reports/dataset.md
+uv run treewatch report-results         # -> reports/results.md (every runs/*/metrics.csv)
 ```
 
 Each command has `--help`. Re-running a stage after adding photos regenerates everything downstream.
@@ -87,6 +104,14 @@ Each command has `--help`. Re-running a stage after adding photos regenerates ev
 For a `no_tree` visit, **owner genus** records the genus identified by hand, spelled as in the register. Scores are computed only on register-matched trees; trees with an owner genus may only add training data.
 
 Choices are saved in the browser. **Download tree_matches.csv** writes all visits. Save the download as `manifests/tree_matches.csv` and run `treewatch check-matches`.
+
+**Dataset.** Each photo and each kept video frame of a matched tree is one sample. Register trees (`sure` and `genus_only` matches) take their genus from the register; trunk circumference and height class only from `sure` matches. Genus classes are the genera with at least 5 register trees; the rest is Other. A tree is evaluated from its photos (its frames only if it has no photo), so adding frames to training never changes the evaluation set.
+
+**Splits.** About 20% of register trees are test trees, chosen by a hash of `BAUM_ID`, so adding trees never moves an existing one. The test split is used once, for the final model. The other register trees are split into 5 folds stratified by genus class; all images of a tree stay in one fold. Trees with only an owner genus are added to training in every fold and never validated.
+
+**Metric.** Genus macro-F1 per tree (mean of the class probabilities over a tree's images), mean ± standard deviation over the 5 folds, plus the pooled value over all validation trees with a 95% bootstrap interval over trees. Also accuracy and top-3 accuracy; for size, MAE (circumference) and exact and within-one-class accuracy (height).
+
+**Classes and target.** Six genus classes: Acer, Celtis, Fraxinus, Platanus, Populus and Other. Target: pooled genus macro-F1 per tree of at least **0.42**, the best baseline (B2 colour + texture forest with the owner-genus trees, 0.32) plus 0.10. See [baseline results](reports/results.md).
 
 ## Data
 

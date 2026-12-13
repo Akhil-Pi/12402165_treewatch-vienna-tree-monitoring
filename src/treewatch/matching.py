@@ -191,3 +191,44 @@ def genus_summary(candidates: pd.DataFrame) -> str:
             trunk = f"trunk {int(row['min'])}-{int(row['max'])} cm"
         parts.append(f"{genus} {row['size']} ({trunk})")
     return ", ".join(parts)
+
+
+def match_statistics(
+    matches: pd.DataFrame, positions: pd.DataFrame, register: pd.DataFrame
+) -> pd.DataFrame:
+    """Distance and distance rank of each matched tree, counted over all register trees.
+
+    Rank 1 means the nearest register tree was the right one; this measures how often
+    automatic nearest-tree matching would have worked.
+    """
+    matched = matches[
+        matches["confidence"].isin(CONFIDENCE_NEEDS_BAUM_ID) & (matches["baum_id"] != "")
+    ]
+    position_by_visit = positions.set_index("visit_id")
+    tree_by_id = register.set_index("baum_id")
+    rows = []
+    for match in matched.itertuples(index=False):
+        if match.visit_id not in position_by_visit.index:
+            continue
+        visit = position_by_visit.loc[match.visit_id]
+        tree = tree_by_id.loc[int(match.baum_id)]
+        distances = distance_metres(
+            visit["latitude"], visit["longitude"], register["latitude"], register["longitude"]
+        )
+        distance = float(
+            distance_metres(
+                visit["latitude"], visit["longitude"], tree["latitude"], tree["longitude"]
+            )
+        )
+        rows.append(
+            {
+                "visit_id": match.visit_id,
+                "baum_id": int(match.baum_id),
+                "confidence": match.confidence,
+                "distance_m": round(distance, 1),
+                "distance_rank": int((distances < distance).sum()) + 1,
+            }
+        )
+    return pd.DataFrame(
+        rows, columns=["visit_id", "baum_id", "confidence", "distance_m", "distance_rank"]
+    )
