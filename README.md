@@ -1,47 +1,105 @@
 # TreeWatch Vienna
 
-**Street-Level Tree Canopy and Vitality Monitoring with Deep Learning**
+**Street-level tree monitoring with deep learning**
 
-Akhil Pillai (12402165)
-
----
+Akhil Pillai (12402165), Applied Deep Learning, TU Wien, WS2026. Project type: *bring your own data*.
 
 ## Idea
 
-Take an ordinary phone photo of a street or park tree in Vienna and have a model fill in its "passport": genus/species, size (height, trunk circumference, crown diameter), approximate age, and (stretch goal) vitality. Inspectors then only visit the trees the model flags.
+Take an ordinary phone photo of a street or park tree in Vienna and have a model fill in its "passport": genus, trunk circumference and height class. Vienna publishes an open tree register (Baumkataster) with species and size for about 230,000 trees, so each photographed tree is matched to its register entry (`BAUM_ID`) and inherits that entry's attributes as labels. The dataset is new: phone photos and short videos from walks through Vienna, linked to the register. The headline task is genus classification per tree, compared against non-deep-learning baselines.
 
-The core trick: **labels come almost for free.** Vienna publishes an open tree register, so a GPS-tagged photo can be matched to its register entry and inherit that tree's attributes as labels, with no manual annotation.
+**Motivation:** the EU Nature Restoration Law (Reg. (EU) 2024/1991, Art. 8) requires no net loss of urban tree canopy by 2030 vs. 2024. Cities need a cheap way to monitor their trees.
 
-**Motivation:** the EU Nature Restoration Law (Reg. (EU) 2024/1991, Art. 8) requires no net loss of urban tree canopy by 2030 vs. 2024, then an increasing trend. Cities need a cheap, reliable way to monitor their trees.
+## Status
 
-## Project type
+The data pipeline runs from raw files to a match review page, as CLI commands with tests and CI. Matching visits to register trees by hand is next.
 
-**Bring your own data.** A new dataset of geo-tagged Vienna tree photos, linked to the open register, with a trained baseline for others to compare against. The anonymised dataset will be published at the end of the course. Secondary goal: a "beat the classics" comparison against non-deep-learning baselines.
+## Architecture
 
-## Dataset
+Every box is one CLI command that reads files and writes one output file. Files written by hand (`visit_overrides.csv`, `tree_matches.csv`) are only read by code, never written. Solid boxes exist; dashed boxes come later.
 
-- **Baumkataster Wien** (open data, 233,102 trees, export checked 26.10.2026): GPS + species for every tree; trunk circumference in cm; height and crown diameter in 8 size classes each; planting year (missing for ~28%).
-- **Own phone photos**: 1,500–3,000 images of 800–1,500 trees, covering the 20 most common genera (90% of the register).
-- **Mapillary** (CC-BY-SA): summer, in-leaf views of the same trees for the vitality subset.
+```mermaid
+flowchart LR
+    subgraph raw [data/ - never committed]
+        R[register CSV]
+        M[photos and videos]
+    end
+    R --> CR[clean-register] --> RC[(register_clean.parquet)]
+    M --> IM[inventory-media<br/>exiftool] --> MC[(media.csv)]
+    MC --> GV[group-visits] --> VC[(visits.csv)]
+    VO[visit_overrides.csv<br/>by hand] --> GV
+    VC --> RV[review-visits] --> VR[(visit_review.html)]
+    VC --> MP[match-candidates] --> MR[(match_review.html)]
+    RC --> MP
+    VC --> TT[tree-matches-template]
+    MR -.-> TM[(tree_matches.csv<br/>gold labels, by hand)]
+    TM -.-> BD[build-dataset] -.-> LS[(labelled_samples.csv)]
+    LS -.-> BL[baselines and models] -.-> EV[evaluation per tree]
 
-Labels are generated automatically by GPS + compass matching; only vitality is labelled by hand. Split by tree and by area (one district held out).
+    classDef later stroke-dasharray: 5 5
+    class TM,BD,LS,BL,EV later
+```
 
-## Approach
+| Module | Role |
+|---|---|
+| `geo.py` | Flat-Earth distance for Vienna, bounding box |
+| `register.py` | Load the register, six cleaning rules, genus |
+| `media.py` | Parse exiftool output; photo and video time to UTC; lens |
+| `visits.py` | Group files into visits (`VisitGroupingRules`), overrides, review flags |
+| `matching.py` | Visit position, candidate register trees within 50 m, `tree_matches.csv` template |
+| `review_pages.py` | Thumbnail cache, visit and match review pages (folium maps) |
+| `cli.py` | `treewatch <command>` |
 
-Pretrained backbone (ResNet-50 / DINOv2) fine-tuned with multi-task heads:
+## Quick start
 
-- **Genus** classification (20 genera + other), species as a finer head
-- **Trunk circumference** regression (cm, L1)
-- **Height** and **crown diameter** as ordinal classification (8 classes)
-- **Age** regression, masked where planting year is missing
+Requires [uv](https://docs.astral.sh/uv/) and, for `inventory-media`, [exiftool](https://exiftool.org/) on the PATH.
 
-*Stretch goals (after the core works):* vitality via U-Net foliage/wood segmentation (following Fatima et al., 2026), and multi-photo feature fusion.
+```powershell
+uv sync                                 # Python 3.12 and locked dependencies
+uv run pytest                           # tests use synthetic data only
+```
 
-**Baselines:** register-only (predict size from species+age, no image), classical vision (color/texture features + Random Forest), Pl@ntNet as an external species reference.
+The data stays local. Put the register export at `data/register/BAUMKATOGD.csv` and the media at `data/raw/photos/<YYYY-MM-DD>/` and `data/raw/videos/<YYYY-MM-DD>/` (see [data/README.md](data/README.md)). Then, from the repository root:
 
-**Evaluation:** top-1/top-5 accuracy (genus, species); MAE (circumference, age); exact and ±1-class accuracy (height, crown); IoU and R² for the vitality stretch goal. Grad-CAM for interpretability.
+```powershell
+uv run treewatch clean-register         # -> data/interim/register_clean.parquet
+uv run treewatch inventory-media        # -> manifests/media.csv (add --exif-csv manifests/exif_raw.csv to skip exiftool)
+uv run treewatch group-visits           # -> manifests/visits.csv, reads manifests/visit_overrides.csv
+uv run treewatch review-visits          # -> data/interim/visit_review.html
+uv run treewatch match-candidates       # -> data/interim/match_review.html
+uv run treewatch tree-matches-template  # -> data/interim/tree_matches_template.csv
+```
 
-## Work-breakdown structure
+Each command has `--help`. Re-running a stage after adding photos regenerates everything downstream.
+
+**Visits.** A visit is all files of one tree. A new visit starts after a gap over 120 s, with a photo after a video (capture routine: photos first, then one video), or after a photo-to-photo GPS jump over 60 m. Visits are flagged, never split, when their photos spread over 25 m, they have no video or no photo, more than 4 photos, or last over 5 minutes. Wrong splits are fixed in `manifests/visit_overrides.csv` (`media_id, action, note`; action is `new_visit`, `same_visit` or `exclude`).
+
+**Matching.** The match review page shows each visit's thumbnails, the register trees within 50 m of the median photo position and a map. Copy the template to `manifests/tree_matches.csv` and record `baum_id` and `confidence` (`sure`, `unsure`, `no_tree`) per visit.
+
+## Data
+
+- **Register:** Baumkataster Wien (Stadt Wien, data.wien.gv.at, CC BY 4.0), 233,398 rows. Cleaning drops placeholder rows ("Jungbaum wird gepflanzt") and trees outside Vienna, treats `0` as missing in planting year, circumference, height and crown, drops crown classes whose code and text disagree, and takes the genus as the first word of the species name. Result: 229,606 trees in 109 genera.
+- **Own media:** 245 photos and 103 videos from 2 walks (5 and 8 Nov 2026), Samsung Galaxy F54.
+- **Not in Git:** photos, videos, register CSV, thumbnails and other derived images. `manifests/` holds small CSV tables with GPS positions, so the repository stays private until the dataset is anonymised.
+
+## Changes since the proposal
+
+| Proposal said | Now | Why |
+|---|---|---|
+| 1,500 to 3,000 photos of 800 to 1,500 trees, 20 genera | About 105 trees, 245 photos + 103 videos; classes = genera with at least 5 trees | Lecturer's A1 feedback: start with about 100 trees |
+| Labels automatic from GPS + compass, ambiguous photos discarded | Visits matched by hand from a GPS shortlist; only sure matches used | The phone stores no compass heading; the nearest register tree was wrong for the first test photo (10th nearest), and photo GPS jumps 25 to 60 m in parks. The proposal's risk section already planned hand checks; they became the main method |
+| Mapillary summer images | Not used in A2 | Only needed for the vitality stretch goal |
+| Split by tree and by area (one district held out) | Split by tree; grouped cross-validation | Two walks are too few for a district hold-out; planned again once more walks exist |
+| Fine-tuned backbone with multi-task heads (genus, species, circumference, height, crown, age) | Frozen features first, then fine-tuning; genus is the headline, circumference and height secondary; species, crown and age later | About 100 trees are too few to fine-tune many heads at once (overfitting); one change at a time (L05) |
+| Top-1 and top-5 accuracy | Macro-F1 (primary), accuracy, top-3 | Unbalanced genera; with about 8 classes, top-5 says little |
+| Baselines: register-only, classical RF, Pl@ntNet | Register-only (B1), classical RF (B2), majority (B0); Pl@ntNet or BioCLIP in A3 | Time; B0 added as the floor |
+| Multi-photo fusion as a stretch goal (averaging first) | Per-tree probability averaging is part of the core evaluation | Cheapest gain, matches how the demo is used; attention-based fusion stays a stretch goal |
+| Vitality via U-Net segmentation | Future work | Photos are from November, mostly leaf-off; no summer images |
+| Grad-CAM for interpretability | Saliency in A2 if time, Grad-CAM and LIME in A3 | Kept, moved later (L10) |
+| Blur faces and plates before storing or publishing | Raw photos stay local and are never committed; blurring and GPS stripping happen before any publication | Blurring at capture time adds no protection for files that never leave the laptop; the repo stays private until then |
+| Not in the proposal | A short video per tree | Lecturer's A1 feedback; used for extra training frames now, a possible 3D baseline in A3 |
+
+## Work-breakdown structure (estimate from the proposal)
 
 | Task | Hours |
 |---|---|
@@ -57,6 +115,12 @@ Pretrained backbone (ResNet-50 / DINOv2) fine-tuned with multi-task heads:
 | Stretch: vitality labelling and segmentation | 10 |
 | **Total incl. stretch** | **129** |
 
+Actual hours per task follow with Assignment 2.
+
+## AI use
+
+Claude and Claude Code were used; AI-assisted commits carry a `Co-Authored-By` trailer. A detailed record of what was generated and what is my own work will be added with the final documentation.
+
 ## Deadlines
 
 - Assignment 1 (Initiate): 27.10.2026
@@ -70,6 +134,4 @@ Pretrained backbone (ResNet-50 / DINOv2) fine-tuned with multi-task heads:
 3. Beery et al., "The Auto Arborist dataset," *CVPR*, 2022.
 4. Fatima et al., "Integrated deep learning framework for automating tree health assessment using ground-based images," *Urban Forestry & Urban Greening*, 118, 2026, doi:10.1016/j.ufug.2026.129345.
 
----
-
-*See the Report (PDF) in this repository for details.*
+*The Assignment 1 report (PDF) is in this repository.*

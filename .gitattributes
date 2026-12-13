@@ -1,0 +1,5 @@
+# Generated manifests are written with LF; keep them LF on every OS so
+# "the CLI reproduces the file exactly" can be checked with git diff.
+manifests/exif_raw.csv text eol=lf
+manifests/media.csv text eol=lf
+manifests/visits.csv text eol=lf
