@@ -278,6 +278,25 @@ def run_baselines(arguments: argparse.Namespace) -> None:
     print(f"wrote {arguments.output}")
 
 
+def run_embed(arguments: argparse.Namespace) -> None:
+    # Imported here: torch and timm load slowly, and the other commands do not need them.
+    from treewatch import features
+
+    samples = dataset.read_samples(arguments.samples_csv)
+    image_paths = features.images_to_embed(samples, arguments.include_test)
+    for backbone in arguments.backbone or list(features.BACKBONES):
+        model = features.create_backbone(backbone)
+        path = features.cache_path(backbone, arguments.feature_directory)
+        image_size = features.BACKBONES[backbone][1]
+        cache, embedded = features.update_embedding_cache(model, image_paths, path, image_size)
+        print(
+            f"{backbone}: {embedded} images embedded, {len(image_paths) - embedded} from "
+            f"cache; {cache.shape[1]} dimensions"
+            + ("" if arguments.include_test else "; test images skipped")
+        )
+        print(f"wrote {path}")
+
+
 def run_report_dataset(arguments: argparse.Namespace) -> None:
     matches, _, _, clean_register, positions = load_valid_tree_matches(arguments)
     samples = dataset.read_samples(arguments.samples_csv)
@@ -290,16 +309,71 @@ def run_report_dataset(arguments: argparse.Namespace) -> None:
     print(f"wrote {arguments.output}")
 
 
+def latest_runs(runs_directory: Path) -> dict[str, Path]:
+    """Per experiment folder under runs/, the latest run that wrote metrics.csv.
+
+    Baselines write runs/baselines/metrics.csv; training runs write
+    runs/<experiment>/<timestamp>/metrics.csv, and timestamps sort in time order.
+    Multirun sweeps (multirun_*) are left out; their best point is rerun as an experiment.
+    """
+    latest = {}
+    if not runs_directory.exists():
+        return latest
+    for experiment in sorted(path for path in runs_directory.iterdir() if path.is_dir()):
+        if (experiment / "metrics.csv").exists():
+            latest[experiment.name] = experiment
+            continue
+        runs = sorted(
+            run
+            for run in experiment.iterdir()
+            if (run / "metrics.csv").exists() and not run.name.startswith("multirun_")
+        )
+        if runs:
+            latest[experiment.name] = runs[-1]
+    return latest
+
+
 def run_report_results(arguments: argparse.Namespace) -> None:
-    metric_files = sorted(arguments.runs_directory.glob("*/metrics.csv"))
-    if not metric_files:
+    runs = latest_runs(arguments.runs_directory)
+    if not runs:
         raise SystemExit(
             f"no metrics.csv under {arguments.runs_directory}; run treewatch baselines"
         )
+    metric_files = [run / "metrics.csv" for run in runs.values()]
     metrics = pd.concat([pd.read_csv(path, dtype={"fold": str}) for path in metric_files])
     ensure_parent_directory(arguments.output)
     arguments.output.write_text(reports.results_report(metrics), encoding="utf-8")
     print(f"wrote {arguments.output} from {len(metric_files)} metrics files")
+
+
+def run_plot_results(arguments: argparse.Namespace) -> None:
+    from treewatch import plots
+
+    runs = latest_runs(arguments.runs_directory)
+    trained = {name: run for name, run in runs.items() if any(run.glob("fold_*/csv/metrics.csv"))}
+    if not trained:
+        raise SystemExit(f"no training runs under {arguments.runs_directory}")
+    output = arguments.output_directory
+    pooled_f1 = {}
+    for name, run in trained.items():
+        metrics = pd.read_csv(run / "metrics.csv", dtype={"fold": str})
+        title = metrics["baseline"].iloc[0]
+        plots.learning_curves(
+            plots.read_fold_logs(run), title, output / f"{name}_learning_curves.png"
+        )
+        pooled = metrics[
+            (metrics["fold"] == baselines.POOLED)
+            & (metrics["task"] == "genus")
+            & (metrics["metric"] == "macro_f1")
+        ]
+        pooled_f1[name] = (float(pooled["value"].iloc[0]), title)
+    chosen = arguments.confusion_experiment or max(pooled_f1, key=lambda name: pooled_f1[name][0])
+    predictions = pd.read_csv(trained[chosen] / "predictions.csv")
+    plots.confusion_matrix_figure(
+        predictions, pooled_f1[chosen][1], output / "confusion_matrix.png"
+    )
+    print(f"learning curves for {sorted(trained)}; confusion matrix of {chosen}")
+    print(f"wrote figures under {output}")
 
 
 def add_match_inputs(command: argparse.ArgumentParser) -> None:
@@ -427,6 +501,24 @@ def build_parser() -> argparse.ArgumentParser:
     baseline.add_argument("--output", type=Path, default=DEFAULT_BASELINE_METRICS)
     baseline.set_defaults(handler=run_baselines)
 
+    embed = commands.add_parser(
+        "embed", help="cache frozen-backbone embeddings of the labelled images"
+    )
+    embed.add_argument(
+        "--backbone",
+        action="append",
+        choices=["resnet50", "dinov2_small"],
+        help="repeat for several; default: all backbones",
+    )
+    embed.add_argument("--samples-csv", type=Path, default=DEFAULT_SAMPLES_CSV)
+    embed.add_argument("--feature-directory", type=Path, default=Path("data/interim/features"))
+    embed.add_argument(
+        "--include-test",
+        action="store_true",
+        help="also embed test images; only for the final evaluation",
+    )
+    embed.set_defaults(handler=run_embed)
+
     report_dataset = commands.add_parser("report-dataset", help="write reports/dataset.md")
     add_match_inputs(report_dataset)
     report_dataset.add_argument("--samples-csv", type=Path, default=DEFAULT_SAMPLES_CSV)
@@ -439,6 +531,18 @@ def build_parser() -> argparse.ArgumentParser:
     report_results.add_argument("--runs-directory", type=Path, default=DEFAULT_RUNS_DIRECTORY)
     report_results.add_argument("--output", type=Path, default=DEFAULT_RESULTS_REPORT)
     report_results.set_defaults(handler=run_report_results)
+
+    plot_results = commands.add_parser(
+        "plot-results",
+        help="learning curves of the latest training runs and a confusion matrix",
+    )
+    plot_results.add_argument("--runs-directory", type=Path, default=DEFAULT_RUNS_DIRECTORY)
+    plot_results.add_argument(
+        "--confusion-experiment",
+        help="experiment folder for the confusion matrix (default: best pooled macro-F1)",
+    )
+    plot_results.add_argument("--output-directory", type=Path, default=Path("reports/figures"))
+    plot_results.set_defaults(handler=run_plot_results)
 
     return parser
 

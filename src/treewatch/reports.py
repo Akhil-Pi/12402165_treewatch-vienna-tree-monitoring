@@ -174,6 +174,10 @@ def results_report(metrics: pd.DataFrame) -> str:
         "Grouped 5-fold cross-validation by tree; the test split is not used. "
         "Per fold: mean ± standard deviation over the folds. Pooled: all validation trees "
         "together, with a 95% bootstrap interval over trees.",
+        "`genus` scores each tree once, from the mean class probabilities of its images. "
+        "`genus (image level)` scores every validation image on its own (rung M3 compares "
+        "the two). Trained models keep the epoch with the best validation per-tree "
+        "macro-F1 of each fold.",
     ]
     for task, task_metrics in metrics.groupby("task", sort=False):
         sections.append(f"## {task}")
@@ -197,4 +201,4 @@ def task_table(task_metrics: pd.DataFrame) -> pd.DataFrame:
             if (baseline, metric) in pooled.index
             else int(values["trees"].sum())
         )
-    return pd.DataFrame.from_dict(cells, orient="index").rename_axis("baseline")
+    return pd.DataFrame.from_dict(cells, orient="index").rename_axis("model")
