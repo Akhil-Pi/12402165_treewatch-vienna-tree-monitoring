@@ -12,7 +12,7 @@ Take an ordinary phone photo of a street or park tree in Vienna and have a model
 
 ## Status
 
-The data pipeline runs from raw files to a labelled dataset with a fixed test split, grouped cross-validation folds and baselines, as CLI commands with tests and CI. Reports: [dataset](reports/dataset.md), [baseline results](reports/results.md). Deep-learning models are next.
+The data pipeline runs from raw files to a labelled dataset with a fixed test split, grouped cross-validation folds and baselines, as CLI commands with tests and CI. A training layer (PyTorch Lightning + Hydra) trains classifier heads on frozen backbone features with the same folds and metric. Reports: [dataset](reports/dataset.md), [results](reports/results.md) (baselines and models). Fine-tuning and the final test evaluation are next.
 
 ## Architecture
 
@@ -40,10 +40,15 @@ flowchart LR
     LS --> BL[baselines] --> MT[(runs/baselines/metrics.csv)]
     MT --> RR[report-results] --> RES[(reports/results.md)]
     LS --> RD[report-dataset] --> DS[(reports/dataset.md)]
-    LS -.-> DL[deep-learning models]
+    LS --> EM[embed<br/>frozen ResNet-50, DINOv2] --> EC[(embedding cache)]
+    EC --> TR[training.train<br/>Lightning + Hydra] --> TM2[(runs/experiment/metrics.csv)]
+    LS --> TR
+    TM2 --> RR
+    TM2 --> PR[plot-results] --> FG[(reports/figures)]
+    TR -.-> FT[fine-tuning, test evaluation]
 
     classDef later stroke-dasharray: 5 5
-    class DL later
+    class FT later
 ```
 
 | Module | Role |
@@ -60,6 +65,9 @@ flowchart LR
 | `evaluation.py` | Per-tree aggregation, macro-F1, top-3, MAE, within-one, bootstrap intervals |
 | `baselines.py` | B0 majority, B1 register statistics, B2 colour + texture random forest |
 | `reports.py` | `reports/dataset.md` and `reports/results.md` |
+| `features.py` | Frozen timm backbones (ResNet-50, DINOv2-small), embedding cache per backbone |
+| `training/` | Lightning data module and classifier module; `train.py` runs all 5 folds in one Hydra call |
+| `plots.py` | Learning curves and confusion matrix for `reports/figures/` |
 | `cli.py` | `treewatch <command>` |
 
 ## Quick start
@@ -85,8 +93,13 @@ uv run treewatch extract-frames         # -> manifests/frames.csv, images in dat
 uv run treewatch build-dataset          # -> manifests/labelled_samples.csv (splits and folds)
 uv run treewatch baselines              # -> runs/baselines/metrics.csv (never reads the test split)
 uv run treewatch report-dataset         # -> reports/dataset.md
-uv run treewatch report-results         # -> reports/results.md (every runs/*/metrics.csv)
+uv run treewatch embed                  # -> data/interim/features/<backbone>/embeddings.parquet (no test images)
+uv run python -m treewatch.training.train experiment=m2_dinov2_linear   # -> runs/m2_dinov2_linear/<time>/
+uv run treewatch report-results         # -> reports/results.md (latest runs/*/metrics.csv per experiment)
+uv run treewatch plot-results           # -> reports/figures/ (learning curves, confusion matrix)
 ```
+
+Experiments are Hydra configs in `configs/experiment/` (`m0_overfit`, `m1_resnet_linear`, `m2_dinov2_linear`, `m4_frames`); any key can be overridden on the command line, for example `model.optimizer.lr=0.003`, and unknown keys fail. On Windows with Smart App Control, run the tests as `uv run python -m pytest`.
 
 Each command has `--help`. Re-running a stage after adding photos regenerates everything downstream.
 
@@ -112,6 +125,14 @@ Choices are saved in the browser. **Download tree_matches.csv** writes all visit
 **Metric.** Genus macro-F1 per tree (mean of the class probabilities over a tree's images), mean ± standard deviation over the 5 folds, plus the pooled value over all validation trees with a 95% bootstrap interval over trees. Also accuracy and top-3 accuracy; for size, MAE (circumference) and exact and within-one-class accuracy (height).
 
 **Classes and target.** Six genus classes: Acer, Celtis, Fraxinus, Platanus, Populus and Other. Target: pooled genus macro-F1 per tree of at least **0.42**, the best baseline (B2 colour + texture forest with the owner-genus trees, 0.32) plus 0.10. See [baseline results](reports/results.md).
+
+**Models.** Each experiment trains a classifier head on frozen image embeddings, on all 5 folds in one call, with class-balanced cross-entropy. Owner-genus trees are in every training fold, as in the best baseline. Each fold keeps the epoch with the best validation per-tree macro-F1 (early stopping and checkpointing). Results are reported per tree and per image. Experiments: M0 overfits 8 images as a sanity check; M1 ResNet-50 + linear head; M2 DINOv2-small + linear head; M3 compares per-tree and per-image scores of the same runs; M4 adds the video frames to M2's training data (evaluation stays on photos).
+
+| | |
+|---|---|
+| ![Learning curves M2](reports/figures/m2_dinov2_linear_learning_curves.png) | ![Confusion matrix](reports/figures/confusion_matrix.png) |
+
+All learning curves are in [reports/figures](reports/figures); numbers in [results](reports/results.md).
 
 ## Data
 
