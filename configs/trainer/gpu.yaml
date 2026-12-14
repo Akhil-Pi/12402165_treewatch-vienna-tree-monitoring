@@ -1,0 +1,4 @@
+defaults:
+  - cpu
+accelerator: gpu
+deterministic: false

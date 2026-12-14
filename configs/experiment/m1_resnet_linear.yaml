@@ -1,0 +1,5 @@
+# @package _global_
+# M1: frozen ResNet-50 (ImageNet) embeddings + linear head, SGD with momentum.
+experiment_name: m1_resnet_linear
+display_name: M1 ResNet-50 + linear
+backbone: resnet50

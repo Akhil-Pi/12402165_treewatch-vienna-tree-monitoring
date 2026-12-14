@@ -1,0 +1,5 @@
+# @package _global_
+# M2: the same head on self-supervised DINOv2-small (ViT) embeddings.
+experiment_name: m2_dinov2_linear
+display_name: M2 DINOv2-small + linear
+backbone: dinov2_small

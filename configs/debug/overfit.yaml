@@ -1,0 +1,6 @@
+# @package _global_
+# Train and validate on the same first batch (lightning-hydra-template debug/overfit).
+trainer:
+  overfit_batches: 1
+  max_epochs: 300
+  min_epochs: 300

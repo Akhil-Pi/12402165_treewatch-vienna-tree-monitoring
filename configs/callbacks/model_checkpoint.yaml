@@ -1,0 +1,10 @@
+# Keeps the epoch with the best validation per-tree macro-F1 of this fold.
+model_checkpoint:
+  _target_: lightning.pytorch.callbacks.ModelCheckpoint
+  dirpath: ${paths.output_dir}/fold_${fold}/checkpoints
+  filename: best
+  monitor: val/tree_macro_f1
+  mode: max
+  save_top_k: 1
+  save_last: false
+  auto_insert_metric_name: false

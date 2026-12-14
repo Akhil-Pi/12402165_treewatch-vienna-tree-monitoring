@@ -1,0 +1,9 @@
+# @package _global_
+# M4: the M2 configuration with video frames added to training (validation stays on photos).
+defaults:
+  - m2_dinov2_linear
+
+experiment_name: m4_frames
+display_name: M4 DINOv2-small + linear + frames
+data:
+  include_frames: true

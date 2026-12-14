@@ -16,6 +16,8 @@ PIPELINE_COMMANDS = [
     "baselines",
     "report-dataset",
     "report-results",
+    "embed",
+    "plot-results",
 ]
 
 
@@ -124,10 +126,70 @@ def test_report_results_reads_every_metrics_file(tmp_path):
     output = tmp_path / "results.md"
     main(["report-results", "--runs-directory", str(tmp_path / "runs"), "--output", str(output)])
     report = output.read_text(encoding="utf-8")
-    assert "| baseline | trees | macro_f1 |" in report
+    assert "| model | trees | macro_f1 |" in report
     assert "| frozen_features | 10 | 0.300 ± 0.100 (pooled 0.300 [0.100, 0.500]) |" in report
 
 
 def test_report_results_without_metrics_is_an_error(tmp_path):
     with pytest.raises(SystemExit, match="no metrics.csv"):
         main(["report-results", "--runs-directory", str(tmp_path)])
+
+
+def write_training_run(run_directory, pooled_macro_f1):
+    """A synthetic training run folder: metrics, predictions and per-fold CSV logs."""
+    run_directory.mkdir(parents=True)
+    pd.DataFrame(
+        {
+            "baseline": ["M test"],
+            "task": ["genus"],
+            "fold": ["pooled"],
+            "metric": ["macro_f1"],
+            "value": [pooled_macro_f1],
+        }
+    ).to_csv(run_directory / "metrics.csv", index=False)
+    pd.DataFrame(
+        {"tree_id": [1, 2], "fold": [0, 1], "true_class": ["Acer", "Tilia"]}
+        | {"p_Acer": [0.9, 0.2], "p_Tilia": [0.1, 0.8]}
+    ).to_csv(run_directory / "predictions.csv", index=False)
+    for fold, epochs in enumerate([3, 5]):
+        log_directory = run_directory / f"fold_{fold}" / "csv"
+        log_directory.mkdir(parents=True)
+        # CSVLogger writes training and validation metrics on separate rows of one epoch.
+        rows = []
+        for epoch in range(epochs):
+            rows.append({"epoch": epoch, "train/loss": 1.0 / (epoch + 1), "train/macro_f1": 0.5})
+            rows.append({"epoch": epoch, "val/loss": 1.2, "val/tree_macro_f1": 0.4})
+        pd.DataFrame(rows).to_csv(log_directory / "metrics.csv", index=False)
+
+
+def test_latest_runs_takes_the_newest_timestamp_and_skips_sweeps(tmp_path):
+    from treewatch.cli import latest_runs
+
+    runs = tmp_path / "runs"
+    (runs / "baselines").mkdir(parents=True)
+    (runs / "baselines" / "metrics.csv").write_text("x\n", encoding="utf-8")
+    for name in ["2026-12-14_10-00-00", "2026-12-14_11-00-00", "multirun_2026-12-14_12-00-00"]:
+        (runs / "m2" / name).mkdir(parents=True)
+        (runs / "m2" / name / "metrics.csv").write_text("x\n", encoding="utf-8")
+    (runs / "m9" / "2026-12-14_10-00-00").mkdir(parents=True)  # crashed run, no metrics
+
+    latest = latest_runs(runs)
+
+    assert latest == {
+        "baselines": runs / "baselines",
+        "m2": runs / "m2" / "2026-12-14_11-00-00",
+    }
+
+
+def test_plot_results_draws_curves_and_the_best_confusion_matrix(tmp_path, capsys):
+    runs = tmp_path / "runs"
+    write_training_run(runs / "m_low" / "2026-12-14_10-00-00", pooled_macro_f1=0.3)
+    write_training_run(runs / "m_high" / "2026-12-14_10-00-00", pooled_macro_f1=0.6)
+    figures = tmp_path / "figures"
+
+    main(["plot-results", "--runs-directory", str(runs), "--output-directory", str(figures)])
+
+    assert (figures / "m_low_learning_curves.png").stat().st_size > 0
+    assert (figures / "m_high_learning_curves.png").stat().st_size > 0
+    assert (figures / "confusion_matrix.png").stat().st_size > 0
+    assert "confusion matrix of m_high" in capsys.readouterr().out

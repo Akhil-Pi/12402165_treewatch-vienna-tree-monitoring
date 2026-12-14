@@ -1,0 +1,35 @@
+# Main training config, after lightning-hydra-template/configs/train.yaml.
+# Run from the repository root: uv run python -m treewatch.training.train experiment=<name>
+defaults:
+  - _self_
+  - data: embeddings
+  - model: linear_head
+  - callbacks: default
+  - logger: default
+  - trainer: cpu
+  - experiment: null
+  - debug: null
+
+experiment_name: adhoc
+display_name: ${experiment_name}
+backbone: resnet50
+seed: 0
+# All five grouped folds run in one call; train.py sets `fold` before each one.
+folds: [0, 1, 2, 3, 4]
+fold: 0
+# false for wiring checks (M0): no metrics.csv, so report-results leaves the run out.
+report: true
+# What a Hydra sweep optimises: the mean validation per-tree macro-F1 over the folds.
+optimized_metric: val/tree_macro_f1
+
+paths:
+  output_dir: ${hydra:runtime.output_dir}
+
+hydra:
+  run:
+    dir: runs/${experiment_name}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: runs/${experiment_name}/multirun_${now:%Y-%m-%d_%H-%M-%S}
+    subdir: ${hydra.job.num}
+  job:
+    chdir: false
