@@ -22,6 +22,15 @@ def aggregate_per_tree(
     return means.index.to_numpy(), means.to_numpy()
 
 
+def tree_truth_and_probabilities(
+    tree_ids: pd.Series, labels: np.ndarray, probabilities: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(tree_ids, true label, mean probabilities) per tree, in sorted tree order."""
+    ids, tree_probabilities = aggregate_per_tree(tree_ids, probabilities)
+    truth = pd.Series(np.asarray(labels), index=tree_ids.to_numpy()).groupby(level=0).first()
+    return ids, truth.loc[ids].to_numpy(), tree_probabilities
+
+
 def macro_f1(true_classes: np.ndarray, predicted_classes: np.ndarray, classes: list) -> float:
     """Macro-F1 over the classes that occur in the truth or the prediction.
 

@@ -1,0 +1,4 @@
+defaults:
+  - tensorboard
+  - csv
+  - _self_

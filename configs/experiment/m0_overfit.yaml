@@ -1,0 +1,16 @@
+# @package _global_
+# M0: can the head memorise 8 training images? Checks that the loop is wired correctly.
+defaults:
+  - override /callbacks: none
+
+experiment_name: m0_overfit
+display_name: M0 overfit 8 images
+folds: [0]
+report: false
+data:
+  batch_size: 8
+# As debug/overfit: train and validate on the same first batch, without early stopping.
+trainer:
+  overfit_batches: 1
+  min_epochs: 300
+  max_epochs: 300

@@ -1,0 +1,9 @@
+_target_: treewatch.training.datamodules.EmbeddingDataModule
+samples_csv: manifests/labelled_samples.csv
+embeddings_path: data/interim/features/${backbone}/embeddings.parquet
+fold: ${fold}
+# Video frames as extra training images (rung M4); validation always uses photos.
+include_frames: false
+# Trees with only an owner-identified genus: training data in every fold, never validated.
+include_owner_trees: true
+batch_size: 32

@@ -1,0 +1,10 @@
+# One hidden layer with dropout and weight decay, AdamW (rung M5).
+_target_: treewatch.training.modules.TreeClassifierModule
+hidden_dimension: 256
+dropout: 0.3
+optimizer:
+  _target_: torch.optim.AdamW
+  _partial_: true
+  lr: 0.001
+  weight_decay: 0.01
+scheduler: null

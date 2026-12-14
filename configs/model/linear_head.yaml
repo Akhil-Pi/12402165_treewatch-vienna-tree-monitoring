@@ -1,0 +1,11 @@
+# Linear head on frozen embeddings, trained with SGD + momentum (L05 baseline optimiser).
+_target_: treewatch.training.modules.TreeClassifierModule
+hidden_dimension: null
+dropout: 0.0
+optimizer:
+  _target_: torch.optim.SGD
+  _partial_: true
+  lr: 0.01
+  momentum: 0.9
+  weight_decay: 0.0001
+scheduler: null
