@@ -2,7 +2,7 @@
 
 **Street-level tree monitoring with deep learning**
 
-Akhil Pillai (12402165), Applied Deep Learning, TU Wien, WS2026. Project type: *bring your own data*.
+Akhil Pillai (12402165), Applied Deep Learning, TU Wien, WS2026
 
 ## Idea
 
@@ -81,7 +81,7 @@ Requires [uv](https://docs.astral.sh/uv/) and, for `inventory-media`, [exiftool]
 
 ```powershell
 uv sync                                 # Python 3.12 and locked dependencies
-uv run pytest                           # tests use synthetic data only
+uv run pytest
 ```
 
 Without uv: `pip install -r requirements.txt` (exported from `uv.lock`, CPU builds of PyTorch), then `pip install -e .`.
@@ -107,6 +107,15 @@ uv run treewatch sweep-summary          # -> reports/sweep.md
 uv run treewatch report-results         # -> reports/results.md (latest runs/*/metrics.csv per experiment)
 uv run treewatch plot-results           # -> reports/figures/ (learning curves, confusion matrices)
 uv run treewatch explain                # -> reports/figures/ (worst mistakes, coverage, Grad-CAM, SHAP)
+```
+
+Prediction with the evaluated model (exported once, then usable without the training data):
+
+```powershell
+uv sync --group serving                 # onnx, onnxscript, onnxruntime
+uv run python -m treewatch.training.export_model experiment=s1_best   # -> runs/deploy/s1_best/ (head.pt, model.onnx, model_card.json)
+uv run treewatch check-export           # -> reports/serving.md (PyTorch vs ONNX vs int8, development photos only)
+uv run treewatch predict photo1.jpg photo2.jpg   # genus top-3 for one tree; --backend torch, --json
 ```
 
 Optional extras, each in its own dependency group so the core install stays small:
@@ -192,7 +201,9 @@ Diagnostics and explanations (cross-validation predictions of S1): [worst mistak
 |---|---|
 | ![Reconstruction Acer](reports/figures/reconstruction_20261105_112855.png) | ![Reconstruction Celtis](reports/figures/reconstruction_20261108_112656.png) |
 
-*TODO (owner): go/no-go for G1, your call on the trunk criterion.*
+*TODO: go/no-go for G1, your call on the trunk criterion.*
+
+**Serving.** `export_model` repeats the refit of the single test evaluation (same development trees, 28 epochs, seed, deterministic) and stops unless its per-epoch training loss equals the logged refit; it matched exactly, so the exported model is the evaluated one (test macro-F1 0.550). The model is exported to ONNX as one graph (DINOv2-small backbone, feature standardisation, MLP head); `predict` averages the photo probabilities per tree, as the evaluation does, and its preprocessing needs only numpy and PIL. A test checks the ONNX logits against PyTorch on a tiny model. Size, latency and agreement of PyTorch, ONNX and a dynamic int8 ONNX are in [serving](reports/serving.md). Weights are not in Git; they will be published as a GitHub release with the demo.
 
 **Insights.** *Draft points for the owner to confirm, reword or delete; not yet my wording:*
 
@@ -229,11 +240,11 @@ Diagnostics and explanations (cross-validation predictions of S1): [worst mistak
 
 | Task | Estimated hours (A1) | Actual hours (A2) |
 |---|---|---|
-| Literature research and planning | 8 | |
-| Dataset collection (register, photo walks, Mapillary) | 25 | |
-| Data pipeline (GPS matching, cleaning, anonymisation, splits) | 15 | |
-| Network(s) and baselines | 15 | |
-| Training, fine-tuning, experiments | 25 | |
+| Literature research and planning | 8 | 6 |
+| Dataset collection (register, photo walks, Mapillary) | 25 | 16 |
+| Data pipeline (GPS matching, cleaning, anonymisation, splits) | 15 | 5 |
+| Network(s) and baselines | 15 | 8 |
+| Training, fine-tuning, experiments | 25 | 29 |
 | Web application | 15 | (A3) |
 | Final report | 10 | (A3) |
 | Presentation | 6 | (A3) |
@@ -243,7 +254,7 @@ Diagnostics and explanations (cross-validation predictions of S1): [worst mistak
 
 ## AI use
 
-Claude and Claude Code were used throughout. `docs/AI_USAGE.md` records, per stage, what the tools generated and what I decided, changed and verified.
+Claude and Claude Code were used to help with the implementation of the assignment. `docs/AI_USAGE.md` records, per stage, what the tools generated and what I decided, changed and verified.
 
 ## Deadlines
 
