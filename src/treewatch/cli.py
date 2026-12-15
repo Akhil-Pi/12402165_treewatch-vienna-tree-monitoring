@@ -346,6 +346,132 @@ def run_report_results(arguments: argparse.Namespace) -> None:
     print(f"wrote {arguments.output} from {len(metric_files)} metrics files")
 
 
+def latest_sweep(runs_directory: Path) -> Path:
+    """The most recent Hydra multirun folder under runs/<experiment>/multirun_<time>."""
+    sweeps = sorted(runs_directory.glob("*/multirun_*"), key=lambda path: path.name)
+    if not sweeps:
+        raise SystemExit(f"no multirun_* sweep under {runs_directory}")
+    return sweeps[-1]
+
+
+def run_sweep_summary(arguments: argparse.Namespace) -> None:
+    sweep_directory = arguments.sweep_directory or latest_sweep(arguments.runs_directory)
+    points = reports.sweep_points(sweep_directory)
+    ensure_parent_directory(arguments.output)
+    arguments.output.write_text(reports.sweep_report(points, sweep_directory), encoding="utf-8")
+    best = points.iloc[0]
+    print(f"{len(points)} points; best: {best['overrides']} (fold mean {best['fold_mean']:.3f})")
+    print(f"wrote {arguments.output}")
+
+
+def run_explain(arguments: argparse.Namespace) -> None:
+    """Worst mistakes, coverage curve and Grad-CAM of one experiment; SHAP for B2."""
+    from treewatch import explain, plots
+    from treewatch.features import evaluation_transform, load_image
+
+    runs = latest_runs(arguments.runs_directory)
+    experiment = arguments.experiment or best_genus_experiment(runs)
+    if experiment not in runs:
+        raise SystemExit(f"no finished run of {experiment} under {arguments.runs_directory}")
+    run = runs[experiment]
+    print(f"explaining {experiment} ({run})")
+    predictions = pd.read_csv(run / "predictions.csv")
+    title = pd.read_csv(run / "metrics.csv")["baseline"].iloc[0]
+    samples = dataset.read_samples(arguments.samples_csv)
+    output = arguments.output_directory
+
+    mistakes = explain.worst_mistakes(predictions)
+    photos = [
+        load_image(Path(explain.representative_photo(samples, tree_id)))
+        for tree_id in mistakes["tree_id"]
+    ]
+    plots.worst_mistakes_figure(
+        mistakes,
+        photos,
+        f"{title}: most confident mistakes (cross-validation)",
+        output / "worst_mistakes.png",
+    )
+    plots.coverage_figure(
+        explain.coverage_curve(predictions),
+        f"{title}\nanswering only the most confident trees (cross-validation)",
+        output / "coverage_curve.png",
+    )
+
+    panels = []
+    chosen = pd.concat([explain.most_confident_correct(predictions), mistakes], ignore_index=True)
+    config = explain.load_run_config(run)
+    transform = evaluation_transform(config.backbone)
+    for fold, fold_trees in chosen.groupby("fold", sort=True):
+        network, layer, prefix_tokens, classes = explain.fold_image_network(run, int(fold))
+        for row in fold_trees.itertuples():
+            image = transform(load_image(Path(explain.representative_photo(samples, row.tree_id))))
+            heatmap = explain.grad_cam(
+                network, layer, image, classes.index(row.predicted_class), prefix_tokens
+            )
+            mean = torch_tensor(transform.transforms[-1].mean)
+            std = torch_tensor(transform.transforms[-1].std)
+            shown = (image * std[:, None, None] + mean[:, None, None]).clamp(0, 1)
+            right = row.predicted_class == row.true_class
+            panels.append(
+                {
+                    "image": shown.permute(1, 2, 0).numpy(),
+                    "heatmap": heatmap,
+                    "caption": f"true {row.true_class}\npredicted {row.predicted_class}"
+                    f" ({row.confidence:.2f})",
+                    "right": right,
+                }
+            )
+    panels.sort(key=lambda panel: not panel["right"])
+    plots.grad_cam_figure(
+        panels,
+        f"{title}: Grad-CAM for the predicted genus\n"
+        "top: most confident right trees; bottom: most confident wrong trees (photo in grey)",
+        output / "grad_cam.png",
+    )
+
+    development_photos = baselines.evaluation_images(baselines.development_samples(samples))
+    features = baselines.load_features(
+        development_photos["image_path"].tolist(), arguments.feature_cache
+    )
+    importance = explain.forest_shap_importance(
+        features.to_numpy(), development_photos["genus_class"].to_numpy()
+    )
+    plots.shap_figure(
+        importance,
+        "B2 colour+texture forest: mean |SHAP| per feature group and genus\n"
+        "(forest fitted on all development photos)",
+        output / "shap_b2.png",
+    )
+    print(f"{len(mistakes)} mistakes, {len(panels)} Grad-CAM panels, SHAP for B2")
+    print(f"wrote figures under {output}")
+
+
+def best_genus_experiment(runs: dict[str, Path]) -> str:
+    """The trained genus experiment with the highest mean fold macro-F1 per tree (CV only)."""
+    scores = {}
+    for name, run in runs.items():
+        if not (run / "predictions.csv").exists() or not (run / ".hydra").exists():
+            continue
+        metrics = pd.read_csv(run / "metrics.csv", dtype={"fold": str})
+        per_fold = metrics[
+            (metrics["task"] == "genus")
+            & (metrics["metric"] == "macro_f1")
+            & (metrics["fold"] != baselines.POOLED)
+            & (metrics["fold"] != baselines.TEST_FOLD)
+        ]
+        if len(per_fold):
+            scores[name] = per_fold["value"].mean()
+    if not scores:
+        raise SystemExit("no trained genus experiment under runs/")
+    return max(scores, key=scores.get)
+
+
+def torch_tensor(values):
+    import torch
+
+    return torch.as_tensor(values, dtype=torch.float32)
+
+
 def run_plot_results(arguments: argparse.Namespace) -> None:
     from treewatch import plots
 
@@ -357,22 +483,34 @@ def run_plot_results(arguments: argparse.Namespace) -> None:
     pooled_f1 = {}
     for name, run in trained.items():
         metrics = pd.read_csv(run / "metrics.csv", dtype={"fold": str})
-        title = metrics["baseline"].iloc[0]
-        plots.learning_curves(
-            plots.read_fold_logs(run), title, output / f"{name}_learning_curves.png"
-        )
         pooled = metrics[
             (metrics["fold"] == baselines.POOLED)
             & (metrics["task"] == "genus")
             & (metrics["metric"] == "macro_f1")
         ]
+        if pooled.empty:
+            continue  # size regressions (M7) have no genus curves or confusion matrix
+        title = metrics["baseline"].iloc[0]
+        plots.learning_curves(
+            plots.read_fold_logs(run), title, output / f"{name}_learning_curves.png"
+        )
         pooled_f1[name] = (float(pooled["value"].iloc[0]), title)
     chosen = arguments.confusion_experiment or max(pooled_f1, key=lambda name: pooled_f1[name][0])
     predictions = pd.read_csv(trained[chosen] / "predictions.csv")
     plots.confusion_matrix_figure(
         predictions, pooled_f1[chosen][1], output / "confusion_matrix.png"
     )
-    print(f"learning curves for {sorted(trained)}; confusion matrix of {chosen}")
+    final_test = runs.get("final_test")
+    if final_test is not None and (final_test / "predictions.csv").exists():
+        test_metrics = pd.read_csv(final_test / "metrics.csv", dtype={"fold": str})
+        plots.confusion_matrix_figure(
+            pd.read_csv(final_test / "predictions.csv"),
+            test_metrics["baseline"].iloc[0],
+            output / "test_confusion_matrix.png",
+            subtitle="per tree, test split, evaluated once",
+        )
+        print("test confusion matrix from runs/final_test")
+    print(f"learning curves for {sorted(pooled_f1)}; confusion matrix of {chosen}")
     print(f"wrote figures under {output}")
 
 
@@ -531,6 +669,30 @@ def build_parser() -> argparse.ArgumentParser:
     report_results.add_argument("--runs-directory", type=Path, default=DEFAULT_RUNS_DIRECTORY)
     report_results.add_argument("--output", type=Path, default=DEFAULT_RESULTS_REPORT)
     report_results.set_defaults(handler=run_report_results)
+
+    sweep_summary = commands.add_parser(
+        "sweep-summary", help="write reports/sweep.md ranking the points of a Hydra sweep"
+    )
+    sweep_summary.add_argument("--runs-directory", type=Path, default=DEFAULT_RUNS_DIRECTORY)
+    sweep_summary.add_argument(
+        "--sweep-directory", type=Path, help="multirun folder (default: the latest one)"
+    )
+    sweep_summary.add_argument("--output", type=Path, default=Path("reports/sweep.md"))
+    sweep_summary.set_defaults(handler=run_sweep_summary)
+
+    explain_command = commands.add_parser(
+        "explain",
+        help="worst mistakes, coverage curve and Grad-CAM of an experiment; SHAP for B2",
+    )
+    explain_command.add_argument(
+        "--experiment",
+        help="experiment folder under runs/ (default: highest mean fold macro-F1 per tree)",
+    )
+    explain_command.add_argument("--runs-directory", type=Path, default=DEFAULT_RUNS_DIRECTORY)
+    explain_command.add_argument("--samples-csv", type=Path, default=DEFAULT_SAMPLES_CSV)
+    explain_command.add_argument("--feature-cache", type=Path, default=DEFAULT_FEATURE_CACHE)
+    explain_command.add_argument("--output-directory", type=Path, default=Path("reports/figures"))
+    explain_command.set_defaults(handler=run_explain)
 
     plot_results = commands.add_parser(
         "plot-results",
