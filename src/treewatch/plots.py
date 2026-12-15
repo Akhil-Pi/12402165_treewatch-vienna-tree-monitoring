@@ -259,3 +259,44 @@ def shap_figure(importance: pd.DataFrame, title: str, path: Path) -> None:
     axes.set_title(title, color=TEXT_PRIMARY, fontsize=9, loc="left")
     figure.tight_layout()
     save_figure(figure, path)
+
+
+def reconstruction_figure(
+    points: np.ndarray,
+    camera_centres: np.ndarray,
+    axes_vectors: tuple[np.ndarray, np.ndarray, np.ndarray],
+    title: str,
+    path: Path,
+) -> None:
+    """Sparse point cloud seen from the front and from above, with the camera path; no scale."""
+    up, viewing, sideways = axes_vectors
+    origin = camera_centres.mean(axis=0)
+    relative_points, relative_cameras = points - origin, camera_centres - origin
+    figure, (side, top) = plt.subplots(1, 2, figsize=(9.0, 4.4), dpi=FIGURE_DPI)
+    for axes, vertical, label in [(side, up, "up"), (top, viewing, "viewing direction")]:
+        axes.scatter(
+            relative_points @ sideways,
+            relative_points @ vertical,
+            s=1.5,
+            color=TRAINING_COLOUR,
+            alpha=0.5,
+            linewidths=0,
+            label="3D points",
+        )
+        axes.plot(
+            relative_cameras @ sideways,
+            relative_cameras @ vertical,
+            color=VALIDATION_COLOUR,
+            linewidth=2,
+            label="camera path",
+        )
+        axes.set_aspect("equal", adjustable="datalim")
+        axes.set_xlabel("sideways (no scale)")
+        axes.set_ylabel(f"{label} (no scale)")
+        style_axes(axes)
+    side.set_title("front view (as the camera sees it)", color=TEXT_PRIMARY, fontsize=9, loc="left")
+    top.set_title("from above", color=TEXT_PRIMARY, fontsize=9, loc="left")
+    side.legend(frameon=False, fontsize=8, loc="lower left", markerscale=6)
+    figure.suptitle(title, x=0.01, ha="left", fontsize=10, color=TEXT_PRIMARY)
+    figure.tight_layout()
+    save_figure(figure, path)

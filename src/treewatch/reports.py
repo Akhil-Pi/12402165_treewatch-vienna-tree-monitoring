@@ -304,3 +304,44 @@ def sweep_report(points: pd.DataFrame, sweep_directory: Path) -> str:
         markdown_table(table),
     ]
     return "\n\n".join(sections) + "\n"
+
+
+def reconstruction_report(
+    clips: pd.DataFrame, go_minimum_share: float, go_minimum_clips: int
+) -> str:
+    """One row per probed clip; the go/no-go rule is stated before the numbers."""
+    shown = clips.copy()
+    shown["registered"] = [
+        f"{registered}/{total} ({registered / total:.0%})" if total else "0/0"
+        for registered, total in zip(shown["frames_registered"], shown["frames_total"], strict=True)
+    ]
+    table = shown[
+        [
+            "media_id",
+            "tree",
+            "backend",
+            "registered",
+            "points",
+            "tree_points",
+            "reprojection_error_px",
+            "height_to_width",
+        ]
+    ].set_index("media_id")
+    passed = int((clips["registered_share"] >= go_minimum_share).sum())
+    sections = [
+        "# 3D feasibility probe",
+        GENERATED_NOTE.format(command="reconstruct-probe"),
+        "Structure from motion (COLMAP via pycolmap: SIFT features, sequential matching, "
+        "incremental mapping) on existing videos without a scale marker. Shapes are therefore "
+        "only defined up to one scale factor: no value here is in metres. `height_to_width` "
+        "uses the points within 15 degrees of the mean viewing direction (horizontal plane), "
+        "with up estimated from the upright phone; background points inside that cone are "
+        "included, so it is indicative only.",
+        "**Rule fixed before running:** the marker-based geometric baseline (G1) is a go if at "
+        f"least {go_minimum_clips} clips register at least {go_minimum_share:.0%} of their "
+        "frames **and** show a visible trunk in their point-cloud figure (judged by eye).",
+        markdown_table(table),
+        f"Clips meeting the registration criterion: {passed} of {len(clips)}. "
+        "The trunk criterion is judged on the figures `reports/figures/reconstruction_*.png`.",
+    ]
+    return "\n\n".join(sections) + "\n"
