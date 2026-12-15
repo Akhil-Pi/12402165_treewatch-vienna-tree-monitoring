@@ -1,0 +1,19 @@
+# @package _global_
+# M7: trunk circumference (cm) from DINOv2-small embeddings, compared with B0/B1. Only sure
+# register matches carry a circumference, so this uses few trees and owner trees never enter.
+defaults:
+  - override /model: size_regressor
+
+experiment_name: m7_circumference
+display_name: M7 DINOv2-small + linear regression
+backbone: dinov2_small
+data:
+  target: trunk_circumference_cm
+  batch_size: 8
+callbacks:
+  model_checkpoint:
+    monitor: val/tree_mae
+    mode: min
+  early_stopping:
+    monitor: val/tree_mae
+    mode: min

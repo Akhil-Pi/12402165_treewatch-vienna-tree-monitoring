@@ -1,0 +1,13 @@
+# @package _global_
+# M5 with SGD + momentum instead of AdamW: one change against m5_mlp_adamw.
+defaults:
+  - m5_mlp_adamw
+
+experiment_name: m5_mlp_sgd
+display_name: M5 DINOv2-small + MLP (SGD)
+model:
+  optimizer:
+    _target_: torch.optim.SGD
+    lr: 0.01
+    momentum: 0.9
+    weight_decay: 0.01

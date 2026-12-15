@@ -1,0 +1,14 @@
+# @package _global_
+# M6: fine-tune DINOv2-small's last block with augmentation, learning rate from lr_find on
+# fold 0 and a one-cycle schedule. Photos plus owner trees, no frames (CPU time).
+defaults:
+  - override /data: images
+  - override /model: finetune
+
+experiment_name: m6_finetune
+display_name: M6 DINOv2-small fine-tuned (last block)
+backbone: dinov2_small
+find_learning_rate: true
+trainer:
+  min_epochs: 15
+  max_epochs: 15

@@ -1,0 +1,15 @@
+# @package _global_
+# S1: the best point of the head_grid sweep (reports/sweep.md, rank 1 by mean fold
+# macro-F1 per tree), rerun as its own experiment so report-results picks it up.
+defaults:
+  - m5_mlp_adamw
+
+experiment_name: s1_best
+display_name: S1 DINOv2-small + MLP, swept
+model:
+  dropout: 0.5
+  optimizer:
+    lr: 0.003
+    weight_decay: 0.1
+data:
+  include_frames: true

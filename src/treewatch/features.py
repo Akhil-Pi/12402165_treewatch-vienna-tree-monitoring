@@ -52,6 +52,47 @@ def image_transform(model: torch.nn.Module, image_size: int):
     return timm.data.create_transform(**config, is_training=False)
 
 
+def backbone_data_config(backbone: str) -> dict:
+    """Preprocessing settings from the backbone's pretrained config, at the size it runs at."""
+    if backbone not in BACKBONES:
+        raise ValueError(f"unknown backbone '{backbone}'; use one of {sorted(BACKBONES)}")
+    model_name, image_size = BACKBONES[backbone]
+    pretrained_config = timm.models.get_pretrained_cfg(model_name).to_dict()
+    config = timm.data.resolve_data_config(pretrained_cfg=pretrained_config)
+    config["input_size"] = (3, image_size, image_size)
+    return config
+
+
+def evaluation_transform(backbone: str):
+    """Deterministic preprocessing, the same as `image_transform` gives for the created model."""
+    return timm.data.create_transform(**backbone_data_config(backbone), is_training=False)
+
+
+# Fine-tuning augmentation (L08). Scale 0.6 keeps most of the tree in every crop; colour
+# jitter is mild because bark and leaf colour carry genus information.
+CROP_SCALE = (0.6, 1.0)
+HORIZONTAL_FLIP_PROBABILITY = 0.5
+COLOUR_JITTER = 0.2
+
+
+def training_transform(backbone: str):
+    """Random resized crop, horizontal flip and colour jitter; no vertical flip."""
+    config = backbone_data_config(backbone)
+    return timm.data.create_transform(
+        input_size=config["input_size"],
+        is_training=True,
+        scale=CROP_SCALE,
+        hflip=HORIZONTAL_FLIP_PROBABILITY,
+        vflip=0.0,
+        color_jitter=COLOUR_JITTER,
+        auto_augment=None,
+        re_prob=0.0,
+        interpolation=config["interpolation"],
+        mean=config["mean"],
+        std=config["std"],
+    )
+
+
 def load_image(path: Path) -> Image.Image:
     """RGB image turned upright by its EXIF orientation, as the phone showed it."""
     with Image.open(path) as image:
