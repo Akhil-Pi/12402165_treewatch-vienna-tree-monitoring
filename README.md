@@ -109,6 +109,17 @@ uv run treewatch plot-results           # -> reports/figures/ (learning curves, 
 uv run treewatch explain                # -> reports/figures/ (worst mistakes, coverage, Grad-CAM, SHAP)
 ```
 
+Optional extras, each in its own dependency group so the core install stays small:
+
+```powershell
+uv sync --group reconstruction          # pycolmap, for the 3D probe
+uv run treewatch rank-videos            # -> data/interim/video_motion.csv (parallax per video, no test trees)
+uv run treewatch reconstruct-probe --video <media_id> --video <media_id> --video <media_id>   # -> reports/reconstruction_probe.md
+uv run treewatch field-kit              # -> data/interim/field_kit/ (ArUco marker sheet, field log, checklist)
+uv sync --group fastai                  # fastai, for the M6b comparison only
+uv run python experiments/fastai_recipe.py   # -> runs/m6b_fastai/<time>/ (add --smoke for a quick dry run)
+```
+
 The test split is read only by the final evaluation, once, after cross-validation has chosen the configuration:
 
 ```powershell
@@ -155,6 +166,7 @@ Choices are saved in the browser. **Download tree_matches.csv** writes all visit
 | M5 | MLP head with dropout and weight decay, AdamW vs SGD | `m5_mlp_adamw`, `m5_mlp_sgd` |
 | S1 | Grid over learning rate, weight decay, dropout and frames (36 points, Hydra multirun) | `hparams_search=head_grid`, best point `s1_best` |
 | M6 | Fine-tune DINOv2-small's last block: augmentation, `lr_find`, one-cycle schedule | `m6_finetune` |
+| M6b | fastai's default recipe on the same backbone and folds: `vision_learner`, `lr_find`, `fine_tune` (unweighted cross-entropy, fastai's default) | `experiments/fastai_recipe.py` |
 | M7 | Trunk circumference regression on DINOv2-small embeddings | `m7_circumference` |
 
 **Metric, target and achieved** (genus macro-F1 per tree; full tables in [results](reports/results.md), sweep in [sweep](reports/sweep.md)):
@@ -173,6 +185,14 @@ The configuration was chosen by the highest mean fold macro-F1 before the test s
 | ![Learning curves S1](reports/figures/s1_best_learning_curves.png) | ![Test confusion matrix](reports/figures/test_confusion_matrix.png) |
 
 Diagnostics and explanations (cross-validation predictions of S1): [worst mistakes](reports/figures/worst_mistakes.png), [coverage curve](reports/figures/coverage_curve.png), [Grad-CAM](reports/figures/grad_cam.png), [SHAP for B2](reports/figures/shap_b2.png). All learning curves are in [reports/figures](reports/figures).
+
+**3D feasibility probe.** Structure from motion (COLMAP via pycolmap) on three existing videos, chosen by the owner from a ranking of sideways camera motion (parallax from optical flow; test-tree videos excluded). The existing videos have no scale marker, so the reconstructions have no metric scale. The rule for going ahead with a marker-based geometric baseline (G1) was fixed before running: at least 2 of 3 clips register at least 60% of their frames and show a visible trunk. Numbers in [reconstruction probe](reports/reconstruction_probe.md). COLMAP's incremental mapping is not deterministic: in a first run the Pyrus clip registered 2 of 34 frames, in the run reported here all 34.
+
+| Acer (owner genus) | Celtis australis (register) |
+|---|---|
+| ![Reconstruction Acer](reports/figures/reconstruction_20261105_112855.png) | ![Reconstruction Celtis](reports/figures/reconstruction_20261108_112656.png) |
+
+*TODO (owner): go/no-go for G1, your call on the trunk criterion.*
 
 **Insights.** *Draft points for the owner to confirm, reword or delete; not yet my wording:*
 

@@ -20,6 +20,7 @@ Grouped 5-fold cross-validation by tree; the test split is used only in the last
 | M5 DINOv2-small + MLP (AdamW) | 52 | 0.565 ± 0.167 (pooled 0.578 [0.416, 0.703]) | 0.600 ± 0.158 (pooled 0.596 [0.462, 0.731]) | 0.865 ± 0.101 (pooled 0.865 [0.769, 0.962]) |
 | M5 DINOv2-small + MLP (SGD) | 52 | 0.588 ± 0.164 (pooled 0.559 [0.405, 0.681]) | 0.598 ± 0.163 (pooled 0.596 [0.462, 0.731]) | 0.829 ± 0.111 (pooled 0.827 [0.712, 0.923]) |
 | M6 DINOv2-small fine-tuned (last block) | 52 | 0.567 ± 0.078 (pooled 0.560 [0.428, 0.681]) | 0.560 ± 0.085 (pooled 0.558 [0.442, 0.692]) | 0.865 ± 0.101 (pooled 0.865 [0.769, 0.962]) |
+| M6b DINOv2-small, fastai recipe | 52 | 0.427 ± 0.161 (pooled 0.452 [0.327, 0.546]) | 0.540 ± 0.139 (pooled 0.538 [0.404, 0.673]) | 0.829 ± 0.091 (pooled 0.827 [0.712, 0.923]) |
 | S1 DINOv2-small + MLP, swept | 52 | 0.715 ± 0.166 (pooled 0.736 [0.589, 0.844]) | 0.733 ± 0.141 (pooled 0.731 [0.615, 0.846]) | 0.869 ± 0.111 (pooled 0.865 [0.769, 0.943]) |
 
 ## trunk_circumference_cm
@@ -47,6 +48,7 @@ Grouped 5-fold cross-validation by tree; the test split is used only in the last
 | M5 DINOv2-small + MLP (AdamW) | 98 | 0.513 ± 0.144 (pooled 0.495 [0.393, 0.579]) | 0.518 ± 0.142 (pooled 0.510 [0.408, 0.602]) | 0.831 ± 0.121 (pooled 0.827 [0.745, 0.898]) |
 | M5 DINOv2-small + MLP (SGD) | 98 | 0.479 ± 0.159 (pooled 0.449 [0.357, 0.527]) | 0.491 ± 0.156 (pooled 0.480 [0.378, 0.571]) | 0.791 ± 0.083 (pooled 0.786 [0.694, 0.867]) |
 | M6 DINOv2-small fine-tuned (last block) | 98 | 0.436 ± 0.124 (pooled 0.429 [0.335, 0.507]) | 0.443 ± 0.158 (pooled 0.429 [0.337, 0.520]) | 0.767 ± 0.107 (pooled 0.765 [0.673, 0.847]) |
+| M6b DINOv2-small, fastai recipe | 98 | 0.401 ± 0.116 (pooled 0.418 [0.323, 0.508]) | 0.476 ± 0.129 (pooled 0.469 [0.367, 0.561]) | 0.776 ± 0.100 (pooled 0.776 [0.694, 0.857]) |
 | S1 DINOv2-small + MLP, swept | 98 | 0.587 ± 0.136 (pooled 0.596 [0.495, 0.678]) | 0.603 ± 0.130 (pooled 0.592 [0.500, 0.673]) | 0.885 ± 0.103 (pooled 0.878 [0.816, 0.939]) |
 
 ## Test set (evaluated once)

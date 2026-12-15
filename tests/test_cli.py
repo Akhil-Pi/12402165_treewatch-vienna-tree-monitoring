@@ -21,6 +21,8 @@ PIPELINE_COMMANDS = [
     "plot-results",
     "sweep-summary",
     "explain",
+    "rank-videos",
+    "field-kit",
 ]
 
 
@@ -32,6 +34,13 @@ def test_missing_command_is_an_error():
 @pytest.mark.parametrize("command", PIPELINE_COMMANDS)
 def test_every_pipeline_command_is_available(command):
     assert build_parser().parse_args([command]).command == command
+
+
+def test_reconstruct_probe_needs_a_video():
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["reconstruct-probe"])
+    arguments = build_parser().parse_args(["reconstruct-probe", "--video", "a.mp4"])
+    assert arguments.video == ["a.mp4"]
 
 
 def test_template_command_refuses_to_write_the_owner_file():

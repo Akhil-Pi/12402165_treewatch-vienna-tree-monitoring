@@ -472,6 +472,99 @@ def torch_tensor(values):
     return torch.as_tensor(values, dtype=torch.float32)
 
 
+def run_rank_videos(arguments: argparse.Namespace) -> None:
+    from treewatch import reconstruction
+
+    media = pd.read_csv(arguments.media_csv)
+    samples = dataset.read_samples(arguments.samples_csv)
+    videos = reconstruction.videos_of_development_trees(media, samples)
+    ranking = reconstruction.rank_videos(videos, Path.cwd())
+    ensure_parent_directory(arguments.output)
+    ranking.to_csv(arguments.output, index=False, lineterminator="\n")
+    print(ranking.head(10).round(4).to_string(index=False))
+    print(f"wrote {arguments.output} ({len(ranking)} videos of development trees)")
+
+
+def run_reconstruct_probe(arguments: argparse.Namespace) -> None:
+    from treewatch import plots, reconstruction
+
+    media = pd.read_csv(arguments.media_csv).set_index("media_id")
+    samples = dataset.read_samples(arguments.samples_csv)
+    allowed = reconstruction.videos_of_development_trees(media.reset_index(), samples)
+    allowed = allowed.set_index("media_id")
+    rows = []
+    for media_id in arguments.video:
+        if media_id not in allowed.index:
+            raise SystemExit(
+                f"{media_id} is not a video of a development tree (test trees are refused)"
+            )
+        tree_id = allowed.loc[media_id, "tree_id"]
+        tree = samples[samples["tree_id"] == tree_id].iloc[0]
+        # Owner-genus trees have no register species, only the genus the owner identified.
+        tree_name = (
+            tree["species"] if pd.notna(tree["species"]) else f"{tree['genus']} (owner genus)"
+        )
+        stem = Path(media_id).stem
+        work = arguments.work_directory / stem
+        frames = reconstruction.probe_frames(Path(media.loc[media_id, "relative_path"]))
+        reconstruction.write_probe_frames(frames, work / "images")
+        model = reconstruction.reconstruct(work / "images", work)
+        shape = {"tree_points": 0, "height_to_width": float("nan")}
+        if model.frames_registered >= 2:
+            shape = reconstruction.scale_free_shape(
+                model.points, model.camera_rotations, model.camera_centres
+            )
+            plots.reconstruction_figure(
+                model.points,
+                model.camera_centres,
+                reconstruction.scene_axes(model.camera_rotations),
+                f"{media_id}: {tree_name} ({model.frames_registered}/{model.frames_total} "
+                f"frames registered, {len(model.points)} points)",
+                arguments.figure_directory / f"reconstruction_{stem}.png",
+            )
+        rows.append(
+            {
+                "media_id": media_id,
+                "tree": f"{tree_id}, {tree['genus']}",
+                "backend": "COLMAP (pycolmap)",
+                "frames_registered": model.frames_registered,
+                "frames_total": model.frames_total,
+                "registered_share": model.frames_registered / max(model.frames_total, 1),
+                "points": len(model.points),
+                "tree_points": shape["tree_points"],
+                "reprojection_error_px": round(model.mean_reprojection_error_pixels, 3),
+                "height_to_width": round(shape["height_to_width"], 2),
+            }
+        )
+        print(rows[-1])
+    clips = pd.DataFrame(rows)
+    ensure_parent_directory(arguments.output)
+    arguments.output.write_text(
+        reports.reconstruction_report(
+            clips, reconstruction.GO_MIN_REGISTERED_SHARE, reconstruction.GO_MIN_CLIPS
+        ),
+        encoding="utf-8",
+    )
+    decision = reconstruction.go_decision(clips["registered_share"].tolist())
+    print(f"registration criterion met: {decision}; trunk criterion: judge the figures")
+    print(f"wrote {arguments.output}")
+
+
+def run_field_kit(arguments: argparse.Namespace) -> None:
+    from treewatch import field_kit
+
+    output = arguments.output_directory
+    output.mkdir(parents=True, exist_ok=True)
+    page = field_kit.marker_page()
+    field_kit.save_print_image(page, output / "aruco_marker_150mm.png")
+    pd.DataFrame(columns=field_kit.FIELD_LOG_COLUMNS).to_csv(
+        output / "field_log_template.csv", index=False, lineterminator="\n"
+    )
+    (output / "field_walk_checklist.md").write_text(field_kit.CHECKLIST, encoding="utf-8")
+    print(f"marker id(s) found in the page: {field_kit.detect_marker_ids(page)}")
+    print(f"wrote marker, field log template and checklist under {output}")
+
+
 def run_plot_results(arguments: argparse.Namespace) -> None:
     from treewatch import plots
 
@@ -679,6 +772,40 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sweep_summary.add_argument("--output", type=Path, default=Path("reports/sweep.md"))
     sweep_summary.set_defaults(handler=run_sweep_summary)
+
+    rank_videos = commands.add_parser(
+        "rank-videos", help="parallax and sideways motion of development-tree videos"
+    )
+    rank_videos.add_argument("--media-csv", type=Path, default=DEFAULT_MEDIA_CSV)
+    rank_videos.add_argument("--samples-csv", type=Path, default=DEFAULT_SAMPLES_CSV)
+    rank_videos.add_argument("--output", type=Path, default=Path("data/interim/video_motion.csv"))
+    rank_videos.set_defaults(handler=run_rank_videos)
+
+    reconstruct_probe = commands.add_parser(
+        "reconstruct-probe",
+        help="COLMAP reconstruction of chosen videos, reports/reconstruction_probe.md",
+    )
+    reconstruct_probe.add_argument(
+        "--video", action="append", required=True, help="media_id of a video"
+    )
+    reconstruct_probe.add_argument("--media-csv", type=Path, default=DEFAULT_MEDIA_CSV)
+    reconstruct_probe.add_argument("--samples-csv", type=Path, default=DEFAULT_SAMPLES_CSV)
+    reconstruct_probe.add_argument(
+        "--work-directory", type=Path, default=Path("data/interim/reconstruction")
+    )
+    reconstruct_probe.add_argument(
+        "--output", type=Path, default=Path("reports/reconstruction_probe.md")
+    )
+    reconstruct_probe.add_argument("--figure-directory", type=Path, default=Path("reports/figures"))
+    reconstruct_probe.set_defaults(handler=run_reconstruct_probe)
+
+    field_kit_command = commands.add_parser(
+        "field-kit", help="printable ArUco marker, field-log template and checklist"
+    )
+    field_kit_command.add_argument(
+        "--output-directory", type=Path, default=Path("data/interim/field_kit")
+    )
+    field_kit_command.set_defaults(handler=run_field_kit)
 
     explain_command = commands.add_parser(
         "explain",
