@@ -12,7 +12,7 @@ Take an ordinary phone photo of a street or park tree in Vienna and have a model
 
 ## Status
 
-The data pipeline runs from raw files to a labelled dataset with a fixed test split, grouped cross-validation folds and baselines, as CLI commands with tests and CI. A training layer (PyTorch Lightning + Hydra) trains classifier heads on frozen backbone features with the same folds and metric. Reports: [dataset](reports/dataset.md), [results](reports/results.md) (baselines and models). Fine-tuning and the final test evaluation are next.
+The data pipeline runs from raw files to a labelled dataset with a fixed test split, grouped cross-validation folds and baselines, as CLI commands with tests and CI. A training layer (PyTorch Lightning + Hydra) trains heads on frozen backbone features, fine-tunes a backbone and runs hyperparameter sweeps, all on the same folds and metric. The chosen configuration is evaluated once on the held-out test split. Reports: [dataset](reports/dataset.md), [results](reports/results.md), [sweep](reports/sweep.md). Next (Assignment 3): a demo application and a report.
 
 ## Architecture
 
@@ -42,13 +42,17 @@ flowchart LR
     LS --> RD[report-dataset] --> DS[(reports/dataset.md)]
     LS --> EM[embed<br/>frozen ResNet-50, DINOv2] --> EC[(embedding cache)]
     EC --> TR[training.train<br/>Lightning + Hydra] --> TM2[(runs/experiment/metrics.csv)]
-    LS --> TR
     TM2 --> RR
     TM2 --> PR[plot-results] --> FG[(reports/figures)]
-    TR -.-> FT[fine-tuning, test evaluation]
+    LS --> TR
+    TR --> SW[sweep-summary] --> SWR[(reports/sweep.md)]
+    TM2 --> EX[explain<br/>Grad-CAM, SHAP] --> FG
+    TM2 --> FTS[training.final_test<br/>test split, once] --> TT2[(runs/final_test/metrics.csv)]
+    TT2 --> RR
+    FTS -.-> APP[demo application]
 
     classDef later stroke-dasharray: 5 5
-    class FT later
+    class APP later
 ```
 
 | Module | Role |
@@ -66,8 +70,9 @@ flowchart LR
 | `baselines.py` | B0 majority, B1 register statistics, B2 colour + texture random forest |
 | `reports.py` | `reports/dataset.md` and `reports/results.md` |
 | `features.py` | Frozen timm backbones (ResNet-50, DINOv2-small), embedding cache per backbone |
-| `training/` | Lightning data module and classifier module; `train.py` runs all 5 folds in one Hydra call |
-| `plots.py` | Learning curves and confusion matrix for `reports/figures/` |
+| `training/` | Lightning data modules (embeddings, images with augmentation) and modules (genus heads, fine-tuning, size regression); `train.py` runs all 5 folds in one Hydra call; `final_test.py` evaluates the chosen configuration once on the test split |
+| `explain.py` | Worst mistakes, coverage curve, Grad-CAM (ported from pytorch-cnn-visualizations), SHAP for the B2 forest |
+| `plots.py` | Learning curves, confusion matrices and explanation figures for `reports/figures/` |
 | `cli.py` | `treewatch <command>` |
 
 ## Quick start
@@ -78,6 +83,8 @@ Requires [uv](https://docs.astral.sh/uv/) and, for `inventory-media`, [exiftool]
 uv sync                                 # Python 3.12 and locked dependencies
 uv run pytest                           # tests use synthetic data only
 ```
+
+Without uv: `pip install -r requirements.txt` (exported from `uv.lock`, CPU builds of PyTorch), then `pip install -e .`.
 
 The data stays local. Put the register export at `data/register/BAUMKATOGD.csv` and the media at `data/raw/photos/<YYYY-MM-DD>/` and `data/raw/videos/<YYYY-MM-DD>/` (see [data/README.md](data/README.md)). Then, from the repository root:
 
@@ -95,11 +102,21 @@ uv run treewatch baselines              # -> runs/baselines/metrics.csv (never r
 uv run treewatch report-dataset         # -> reports/dataset.md
 uv run treewatch embed                  # -> data/interim/features/<backbone>/embeddings.parquet (no test images)
 uv run python -m treewatch.training.train experiment=m2_dinov2_linear   # -> runs/m2_dinov2_linear/<time>/
+uv run python -m treewatch.training.train experiment=m5_mlp_adamw hparams_search=head_grid   # S1 sweep, 36 points
+uv run treewatch sweep-summary          # -> reports/sweep.md
 uv run treewatch report-results         # -> reports/results.md (latest runs/*/metrics.csv per experiment)
-uv run treewatch plot-results           # -> reports/figures/ (learning curves, confusion matrix)
+uv run treewatch plot-results           # -> reports/figures/ (learning curves, confusion matrices)
+uv run treewatch explain                # -> reports/figures/ (worst mistakes, coverage, Grad-CAM, SHAP)
 ```
 
-Experiments are Hydra configs in `configs/experiment/` (`m0_overfit`, `m1_resnet_linear`, `m2_dinov2_linear`, `m4_frames`); any key can be overridden on the command line, for example `model.optimizer.lr=0.003`, and unknown keys fail. On Windows with Smart App Control, run the tests as `uv run python -m pytest`.
+The test split is read only by the final evaluation, once, after cross-validation has chosen the configuration:
+
+```powershell
+uv run treewatch embed --include-test
+uv run python -m treewatch.training.final_test experiment=<chosen>   # refuses to run a second time
+```
+
+Experiments are Hydra configs in `configs/experiment/` (`m0_overfit`, `m1_resnet_linear`, `m2_dinov2_linear`, `m4_frames`, `m5_mlp_adamw`, `m5_mlp_sgd`, `m6_finetune`, `m7_circumference`, `s1_best`); any key can be overridden on the command line, for example `model.optimizer.lr=0.003`, and unknown keys fail. On Windows with Smart App Control, run the tests as `uv run python -m pytest`; if the `treewatch` launcher is blocked, `python -m treewatch <command>` runs the same commands.
 
 Each command has `--help`. Re-running a stage after adding photos regenerates everything downstream.
 
@@ -126,13 +143,44 @@ Choices are saved in the browser. **Download tree_matches.csv** writes all visit
 
 **Classes and target.** Six genus classes: Acer, Celtis, Fraxinus, Platanus, Populus and Other. Target: pooled genus macro-F1 per tree of at least **0.42**, the best baseline (B2 colour + texture forest with the owner-genus trees, 0.32) plus 0.10. See [baseline results](reports/results.md).
 
-**Models.** Each experiment trains a classifier head on frozen image embeddings, on all 5 folds in one call, with class-balanced cross-entropy. Owner-genus trees are in every training fold, as in the best baseline. Each fold keeps the epoch with the best validation per-tree macro-F1 (early stopping and checkpointing). Results are reported per tree and per image. Experiments: M0 overfits 8 images as a sanity check; M1 ResNet-50 + linear head; M2 DINOv2-small + linear head; M3 compares per-tree and per-image scores of the same runs; M4 adds the video frames to M2's training data (evaluation stays on photos).
+**Models.** Each experiment trains on all 5 folds in one call, with class-balanced cross-entropy; owner-genus trees are in every training fold, as in the best baseline. Each fold keeps the epoch with the best validation per-tree macro-F1 (early stopping and checkpointing). Results are reported per tree and per image.
 
-| | |
+| Rung | What changes | Config |
+|---|---|---|
+| M0 | Overfit 8 images: is the loop wired correctly? | `m0_overfit` |
+| M1 | Frozen ResNet-50 embeddings + linear head, SGD with momentum | `m1_resnet_linear` |
+| M2 | The same head on frozen DINOv2-small embeddings | `m2_dinov2_linear` |
+| M3 | Per-tree vs per-image scoring of the same runs | (all runs) |
+| M4 | M2 plus video frames as training images | `m4_frames` |
+| M5 | MLP head with dropout and weight decay, AdamW vs SGD | `m5_mlp_adamw`, `m5_mlp_sgd` |
+| S1 | Grid over learning rate, weight decay, dropout and frames (36 points, Hydra multirun) | `hparams_search=head_grid`, best point `s1_best` |
+| M6 | Fine-tune DINOv2-small's last block: augmentation, `lr_find`, one-cycle schedule | `m6_finetune` |
+| M7 | Trunk circumference regression on DINOv2-small embeddings | `m7_circumference` |
+
+**Metric, target and achieved** (genus macro-F1 per tree; full tables in [results](reports/results.md), sweep in [sweep](reports/sweep.md)):
+
+| | Value |
 |---|---|
-| ![Learning curves M2](reports/figures/m2_dinov2_linear_learning_curves.png) | ![Confusion matrix](reports/figures/confusion_matrix.png) |
+| Target | 0.42 pooled (best baseline 0.32 + 0.10) |
+| Best baseline, cross-validation (B2 + owner trees) | 0.320 [0.192, 0.429], 52 trees |
+| Chosen model, cross-validation (S1, best of 36 sweep points) | 0.736 [0.589, 0.844] pooled; 0.715 ± 0.166 over folds |
+| **Chosen model, test split (evaluated once)** | **0.550 [0.244, 0.784]**, 16 trees; accuracy 0.625, top-3 0.812 |
 
-All learning curves are in [reports/figures](reports/figures); numbers in [results](reports/results.md).
+The configuration was chosen by the highest mean fold macro-F1 before the test split was read. The final model is refit on all development trees for the median best epoch of its folds (28 epochs) and evaluated once; `runs/final_test/` holds the run. The test split contains no Celtis tree; two Other trees predicted as Celtis count as a Celtis F1 of 0.
+
+| Learning curves (S1) | Test confusion matrix |
+|---|---|
+| ![Learning curves S1](reports/figures/s1_best_learning_curves.png) | ![Test confusion matrix](reports/figures/test_confusion_matrix.png) |
+
+Diagnostics and explanations (cross-validation predictions of S1): [worst mistakes](reports/figures/worst_mistakes.png), [coverage curve](reports/figures/coverage_curve.png), [Grad-CAM](reports/figures/grad_cam.png), [SHAP for B2](reports/figures/shap_b2.png). All learning curves are in [reports/figures](reports/figures).
+
+**Insights.** *Draft points for the owner to confirm, reword or delete; not yet my wording:*
+
+- *TODO (owner): self-supervised DINOv2 features vs ImageNet ResNet-50 (M2 0.615 vs M1 0.381 over folds).*
+- *TODO (owner): best-epoch selection on about 10 validation trees per fold is optimistic: averaged over epochs 5 and later, the validation macro-F1 per tree is 0.53 (M2), 0.50 (S1), 0.48 (M6). The test result (0.550) is below the cross-validated 0.736.*
+- *TODO (owner): fine-tuning the last block (M6) did not beat frozen features with this little data.*
+- *TODO (owner): video frames: M4 vs M2 mixed (pooled up, fold mean down); frames are part of the S1 winner.*
+- *TODO (owner): circumference from a photo without scale: M7 MAE 62 cm vs 73 cm for the per-genus register median (B1), 14 trees.*
 
 ## Data
 
@@ -157,27 +205,25 @@ All learning curves are in [reports/figures](reports/figures); numbers in [resul
 | Blur faces and plates before storing or publishing | Raw photos stay local and are never committed; blurring and GPS stripping happen before any publication | Blurring at capture time adds no protection for files that never leave the laptop; the repo stays private until then |
 | Not in the proposal | A short video per tree | Lecturer's A1 feedback; used for extra training frames now, a possible 3D baseline in A3 |
 
-## Work-breakdown structure (estimate from the proposal)
+## Work-breakdown structure: estimate and actual time
 
-| Task | Hours |
-|---|---|
-| Literature research and planning | 8 |
-| Dataset collection (register, photo walks, Mapillary) | 25 |
-| Data pipeline (GPS matching, cleaning, anonymisation, splits) | 15 |
-| Network(s) and baselines | 15 |
-| Training, fine-tuning, experiments | 25 |
-| Web application | 15 |
-| Final report | 10 |
-| Presentation | 6 |
-| **Core total** | **119** |
-| Stretch: vitality labelling and segmentation | 10 |
-| **Total incl. stretch** | **129** |
-
-Actual hours per task follow with Assignment 2.
+| Task | Estimated hours (A1) | Actual hours (A2) |
+|---|---|---|
+| Literature research and planning | 8 | |
+| Dataset collection (register, photo walks, Mapillary) | 25 | |
+| Data pipeline (GPS matching, cleaning, anonymisation, splits) | 15 | |
+| Network(s) and baselines | 15 | |
+| Training, fine-tuning, experiments | 25 | |
+| Web application | 15 | (A3) |
+| Final report | 10 | (A3) |
+| Presentation | 6 | (A3) |
+| **Core total** | **119** | |
+| Stretch: vitality labelling and segmentation | 10 | |
+| **Total incl. stretch** | **129** | |
 
 ## AI use
 
-Claude and Claude Code were used; AI-assisted commits carry a `Co-Authored-By` trailer. A detailed record of what was generated and what is my own work will be added with the final documentation.
+Claude and Claude Code were used throughout. `docs/AI_USAGE.md` records, per stage, what the tools generated and what I decided, changed and verified.
 
 ## Deadlines
 

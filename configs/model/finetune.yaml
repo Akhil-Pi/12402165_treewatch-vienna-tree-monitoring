@@ -1,0 +1,10 @@
+# Pretrained backbone with its last stage unfrozen plus a linear head (rung M6).
+# learning_rate is replaced by Tuner.lr_find when find_learning_rate is true.
+_target_: treewatch.training.modules.FineTuneClassifierModule
+backbone: ${backbone}
+pretrained: true
+learning_rate: 0.0001
+optimizer:
+  _target_: torch.optim.AdamW
+  _partial_: true
+  weight_decay: 0.01

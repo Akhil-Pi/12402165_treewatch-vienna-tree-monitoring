@@ -1,0 +1,9 @@
+# @package _global_
+# M5: one hidden layer with dropout and weight decay on DINOv2-small embeddings, AdamW.
+# The S1 sweep (hparams_search=head_grid) tunes this configuration.
+defaults:
+  - m2_dinov2_linear
+  - override /model: mlp_head
+
+experiment_name: m5_mlp_adamw
+display_name: M5 DINOv2-small + MLP (AdamW)

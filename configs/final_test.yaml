@@ -1,0 +1,11 @@
+# The single test evaluation: python -m treewatch.training.final_test experiment=<chosen>
+# Same configuration tree as train.yaml; only the output folder and the read-once guard differ.
+defaults:
+  - train
+  - _self_
+
+allow_repeat: false
+
+hydra:
+  run:
+    dir: runs/final_test/${now:%Y-%m-%d_%H-%M-%S}

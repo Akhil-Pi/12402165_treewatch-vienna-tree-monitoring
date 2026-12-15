@@ -37,6 +37,9 @@ B1_ORACLE_GENUS = "B1 per genus (oracle genus)"
 
 METRIC_COLUMNS = ["baseline", "task", "fold", "metric", "value", "ci_low", "ci_high", "trees"]
 POOLED = "pooled"
+# The single final evaluation on the test split; like pooled rows it carries a bootstrap CI.
+TEST_FOLD = "test"
+INTERVAL_FOLDS = (POOLED, TEST_FOLD)
 
 
 def read_image_for_features(path: Path) -> np.ndarray:
@@ -140,7 +143,7 @@ def genus_metric_rows(
         }
         for name, value in values.items()
     ]
-    if fold == POOLED:
+    if fold in INTERVAL_FOLDS:
         interval_metrics: dict[str, Callable] = {
             "macro_f1": lambda true, probs: evaluation.macro_f1(
                 true, np.array(classes)[probs.argmax(axis=1)], classes
@@ -228,7 +231,7 @@ def size_metric_rows(
             "value": metric(true_values, predicted),
             "trees": len(true_values),
         }
-        if fold == POOLED and len(true_values) > 1:
+        if fold in INTERVAL_FOLDS and len(true_values) > 1:
             row["ci_low"], row["ci_high"] = evaluation.bootstrap_interval(
                 metric, true_values, predicted
             )

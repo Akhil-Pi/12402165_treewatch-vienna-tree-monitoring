@@ -1,0 +1,8 @@
+# Images on the fly with augmentation, for fine-tuning (rung M6).
+_target_: treewatch.training.datamodules.ImageDataModule
+samples_csv: manifests/labelled_samples.csv
+backbone: ${backbone}
+fold: ${fold}
+include_frames: false
+include_owner_trees: true
+batch_size: 16

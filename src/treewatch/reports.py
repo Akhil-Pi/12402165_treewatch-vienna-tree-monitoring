@@ -1,8 +1,10 @@
 """Markdown reports with numbers only; interpretation is left to the owner."""
 
+from pathlib import Path
+
 import pandas as pd
 
-from treewatch.baselines import POOLED
+from treewatch.baselines import POOLED, TEST_FOLD
 from treewatch.dataset import LABEL_SOURCE_OWNER, LABEL_SOURCE_REGISTER
 from treewatch.register import HEIGHT_CLASS_TEXT
 from treewatch.splits import SPLIT_CROSS_VALIDATION, SPLIT_EXTRA_TRAINING, SPLIT_TEST
@@ -171,7 +173,8 @@ def results_report(metrics: pd.DataFrame) -> str:
     sections = [
         "# Results",
         GENERATED_NOTE.format(command="report-results"),
-        "Grouped 5-fold cross-validation by tree; the test split is not used. "
+        "Grouped 5-fold cross-validation by tree; the test split is used only in the last "
+        "section. "
         "Per fold: mean ± standard deviation over the folds. Pooled: all validation trees "
         "together, with a 95% bootstrap interval over trees.",
         "`genus` scores each tree once, from the mean class probabilities of its images. "
@@ -179,10 +182,30 @@ def results_report(metrics: pd.DataFrame) -> str:
         "the two). Trained models keep the epoch with the best validation per-tree "
         "macro-F1 of each fold.",
     ]
-    for task, task_metrics in metrics.groupby("task", sort=False):
+    is_test = metrics["fold"] == TEST_FOLD
+    for task, task_metrics in metrics[~is_test].groupby("task", sort=False):
         sections.append(f"## {task}")
         sections.append(markdown_table(task_table(task_metrics)))
+    if is_test.any():
+        sections.append("## Test set (evaluated once)")
+        sections.append(
+            "The configuration chosen by cross-validation, refit on all development trees and "
+            "evaluated once on the held-out test trees. Value with a 95% bootstrap interval "
+            "over test trees."
+        )
+        for task, task_metrics in metrics[is_test].groupby("task", sort=False):
+            sections.append(f"### {task}")
+            sections.append(markdown_table(test_table(task_metrics)))
     return "\n\n".join(sections) + "\n"
+
+
+def test_table(task_metrics: pd.DataFrame) -> pd.DataFrame:
+    cells: dict[str, dict] = {}
+    for row in task_metrics.itertuples():
+        cells.setdefault(row.baseline, {"trees": int(row.trees)})[row.metric] = (
+            f"{row.value:.3f} [{row.ci_low:.3f}, {row.ci_high:.3f}]"
+        )
+    return pd.DataFrame.from_dict(cells, orient="index").rename_axis("model")
 
 
 def task_table(task_metrics: pd.DataFrame) -> pd.DataFrame:
@@ -202,3 +225,82 @@ def task_table(task_metrics: pd.DataFrame) -> pd.DataFrame:
             else int(values["trees"].sum())
         )
     return pd.DataFrame.from_dict(cells, orient="index").rename_axis("model")
+
+
+SWEEP_FIXED_OVERRIDES = ("experiment=", "hparams_search=")
+
+
+def sweep_points(sweep_directory: Path) -> pd.DataFrame:
+    """One row per finished sweep point: its overrides and genus macro-F1 per tree.
+
+    Hydra's multirun writes every point to <sweep>/<n>/ with .hydra/overrides.yaml (one
+    "- key=value" line per override); points without metrics.csv (still running or failed)
+    are left out.
+    """
+    rows = []
+    for point in sorted(sweep_directory.iterdir(), key=lambda path: path.name):
+        metrics_path = point / "metrics.csv"
+        overrides_path = point / ".hydra" / "overrides.yaml"
+        if not (metrics_path.exists() and overrides_path.exists()):
+            continue
+        overrides = [
+            line.strip().removeprefix("- ").strip()
+            for line in overrides_path.read_text(encoding="utf-8").splitlines()
+            if line.strip().startswith("- ")
+        ]
+        metrics = pd.read_csv(metrics_path, dtype={"fold": str})
+        macro_f1 = metrics[(metrics["task"] == "genus") & (metrics["metric"] == "macro_f1")]
+        folds = macro_f1[macro_f1["fold"] != POOLED]["value"]
+        pooled = macro_f1[macro_f1["fold"] == POOLED].iloc[0]
+        rows.append(
+            {
+                "point": int(point.name),
+                "overrides": ", ".join(
+                    override
+                    for override in overrides
+                    if not override.startswith(SWEEP_FIXED_OVERRIDES)
+                ),
+                "fold_mean": folds.mean(),
+                "fold_std": folds.std(ddof=0),
+                "pooled": pooled["value"],
+                "pooled_ci_low": pooled["ci_low"],
+                "pooled_ci_high": pooled["ci_high"],
+            }
+        )
+    if not rows:
+        raise FileNotFoundError(f"no finished sweep points under {sweep_directory}")
+    return (
+        pd.DataFrame(rows)
+        .sort_values(["fold_mean", "pooled"], ascending=False)
+        .reset_index(drop=True)
+    )
+
+
+def sweep_report(points: pd.DataFrame, sweep_directory: Path) -> str:
+    """Sweep points ranked by mean fold macro-F1 per tree, the value the sweep optimises."""
+    table = pd.DataFrame(
+        {
+            "rank": range(1, len(points) + 1),
+            "overrides": points["overrides"],
+            "macro_f1 fold mean ± std": [
+                f"{mean:.3f} ± {std:.3f}"
+                for mean, std in zip(points["fold_mean"], points["fold_std"], strict=True)
+            ],
+            "macro_f1 pooled [95% CI]": [
+                f"{value:.3f} [{low:.3f}, {high:.3f}]"
+                for value, low, high in zip(
+                    points["pooled"], points["pooled_ci_low"], points["pooled_ci_high"], strict=True
+                )
+            ],
+        }
+    ).set_index("rank")
+    sections = [
+        "# Hyperparameter sweep",
+        GENERATED_NOTE.format(command="sweep-summary"),
+        f"Sweep `{sweep_directory.as_posix()}`: {len(points)} points, each trained on all 5 "
+        "grouped folds. Ranked by the mean over folds of the genus macro-F1 per tree, the value "
+        "the sweep optimises. The best of many points on the same folds is an optimistic "
+        "estimate; the test split, evaluated once, is the unbiased one.",
+        markdown_table(table),
+    ]
+    return "\n\n".join(sections) + "\n"

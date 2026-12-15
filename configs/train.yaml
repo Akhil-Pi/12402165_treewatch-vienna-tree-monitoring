@@ -8,12 +8,15 @@ defaults:
   - logger: default
   - trainer: cpu
   - experiment: null
+  - hparams_search: null
   - debug: null
 
 experiment_name: adhoc
 display_name: ${experiment_name}
 backbone: resnet50
 seed: 0
+# Rung M6: set the learning rate with Tuner.lr_find on the first fold.
+find_learning_rate: false
 # All five grouped folds run in one call; train.py sets `fold` before each one.
 folds: [0, 1, 2, 3, 4]
 fold: 0

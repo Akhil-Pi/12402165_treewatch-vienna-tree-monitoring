@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -18,6 +19,8 @@ PIPELINE_COMMANDS = [
     "report-results",
     "embed",
     "plot-results",
+    "sweep-summary",
+    "explain",
 ]
 
 
@@ -193,3 +196,47 @@ def test_plot_results_draws_curves_and_the_best_confusion_matrix(tmp_path, capsy
     assert (figures / "m_high_learning_curves.png").stat().st_size > 0
     assert (figures / "confusion_matrix.png").stat().st_size > 0
     assert "confusion matrix of m_high" in capsys.readouterr().out
+
+
+def write_sweep_point(sweep_directory, number, learning_rate, fold_values):
+    point = sweep_directory / str(number)
+    (point / ".hydra").mkdir(parents=True)
+    (point / ".hydra" / "overrides.yaml").write_text(
+        f"- model.optimizer.lr={learning_rate}\n- experiment=m5_mlp_adamw\n"
+        "- hparams_search=head_grid\n",
+        encoding="utf-8",
+    )
+    rows = [
+        {"baseline": "M5", "task": "genus", "fold": str(fold), "metric": "macro_f1", "value": v}
+        for fold, v in enumerate(fold_values)
+    ]
+    rows.append(
+        {
+            "baseline": "M5",
+            "task": "genus",
+            "fold": "pooled",
+            "metric": "macro_f1",
+            "value": float(np.mean(fold_values)),
+            "ci_low": 0.1,
+            "ci_high": 0.9,
+        }
+    )
+    pd.DataFrame(rows).to_csv(point / "metrics.csv", index=False)
+
+
+def test_sweep_summary_ranks_points_by_their_fold_mean(tmp_path):
+    sweep = tmp_path / "runs" / "m5_mlp_adamw" / "multirun_2026-12-14_12-00-00"
+    write_sweep_point(sweep, 0, 0.001, [0.4, 0.5])
+    write_sweep_point(sweep, 1, 0.003, [0.6, 0.7])
+    (sweep / "2").mkdir()  # still running: no metrics yet
+    output = tmp_path / "sweep.md"
+
+    main(["sweep-summary", "--runs-directory", str(tmp_path / "runs"), "--output", str(output)])
+
+    report = output.read_text(encoding="utf-8")
+    first, second = (
+        line for line in report.splitlines() if line.startswith("| 1 ") or line.startswith("| 2 ")
+    )
+    assert "model.optimizer.lr=0.003" in first and "0.650 ± 0.050" in first
+    assert "model.optimizer.lr=0.001" in second
+    assert "experiment=" not in report

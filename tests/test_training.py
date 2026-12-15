@@ -14,7 +14,13 @@ from hydra.errors import ConfigCompositionException
 from lightning import Trainer
 
 from treewatch.dataset import SAMPLE_COLUMNS
-from treewatch.training.datamodules import EmbeddingDataModule
+from treewatch.training.datamodules import EmbeddingDataModule, ImageDataModule, split_for_fold
+from treewatch.training.final_test import (
+    latest_cross_validation_run,
+    metrics_on_test_split,
+    previous_final_tests,
+    refit_settings,
+)
 from treewatch.training.modules import TreeClassifierModule, per_tree_macro_f1
 from treewatch.training.train import train
 
@@ -162,9 +168,19 @@ def test_train_fast_dev_run_on_cpu_over_all_folds(synthetic_files):
     assert (synthetic_files / "run" / "metrics.csv").exists()
 
 
-@pytest.mark.parametrize(
-    "experiment", ["m0_overfit", "m1_resnet_linear", "m2_dinov2_linear", "m4_frames"]
-)
+EMBEDDING_EXPERIMENTS = [
+    "m0_overfit",
+    "m1_resnet_linear",
+    "m2_dinov2_linear",
+    "m4_frames",
+    "m5_mlp_adamw",
+    "m5_mlp_sgd",
+    "m7_circumference",
+    "s1_best",
+]
+
+
+@pytest.mark.parametrize("experiment", EMBEDDING_EXPERIMENTS)
 def test_every_experiment_composes(synthetic_files, experiment):
     cfg = compose_train(synthetic_files, f"experiment={experiment}")
     assert cfg.experiment_name == experiment
@@ -173,3 +189,143 @@ def test_every_experiment_composes(synthetic_files, experiment):
 def test_unknown_config_keys_fail_loudly(synthetic_files):
     with pytest.raises(ConfigCompositionException):
         compose_train(synthetic_files, "model.learning_rate=0.1")
+
+
+def test_final_split_trains_on_all_development_trees_and_scores_the_test_trees():
+    samples = make_samples()
+    training, validation = split_for_fold(samples, -1, False, True, final=True)
+    assert set(validation["split"]) == {"test"}
+    assert set(validation["image_kind"]) == {"photo"}
+    assert "test" not in set(training["split"])
+    assert {"Acer_0", "Acer_4", "Acer_owner"} <= set(training["tree_id"])
+
+
+def test_cross_validation_folds_never_contain_test_trees():
+    for fold in range(5):
+        training, validation = split_for_fold(make_samples(), fold, True, True)
+        assert "test" not in set(training["split"]) | set(validation["split"])
+
+
+def with_circumference(samples: pd.DataFrame) -> pd.DataFrame:
+    """Register trees get a circumference (10 cm per class index plus 5 per fold); owners none."""
+    samples = samples.copy()
+    is_register = samples["label_source"] == "register"
+    class_index = samples["genus_class"].map({genus: i for i, genus in enumerate(CLASSES)})
+    samples["trunk_circumference_cm"] = (100 + 10 * class_index + 5 * samples["fold"]).where(
+        is_register
+    )
+    return samples
+
+
+def test_size_target_uses_register_trees_with_a_value_only():
+    samples = with_circumference(make_samples())
+    module = EmbeddingDataModule(
+        "unused.csv",
+        "unused.parquet",
+        0,
+        target="trunk_circumference_cm",
+        samples=samples,
+        embeddings=make_embeddings(samples),
+    )
+    module.setup("fit")
+    assert "Acer_owner" not in set(module.training_samples["tree_id"])
+    arguments = module.model_arguments()
+    assert set(arguments) == {"input_dimension", "target_mean", "target_std"}
+    assert module.training_dataset.tensors[1].dtype == torch.float32
+
+
+def test_unknown_target_fails_loudly():
+    with pytest.raises(ValueError, match="unknown target"):
+        EmbeddingDataModule("unused.csv", "unused.parquet", 0, target="crown")
+
+
+def test_circumference_regression_fast_dev_run(tmp_path):
+    samples = with_circumference(make_samples())
+    samples.to_csv(tmp_path / "samples.csv", index=False)
+    make_embeddings(samples).to_parquet(tmp_path / "embeddings.parquet")
+    cfg = compose_train(tmp_path, "+trainer.fast_dev_run=true", "experiment=m7_circumference")
+    negative_free_mae, metrics, predictions = train(cfg)
+    assert negative_free_mae >= 0
+    assert set(metrics["metric"]) == {"mae_cm"}
+    assert set(metrics["task"]) == {"trunk_circumference_cm"}
+    assert {"true_value", "predicted_value"} <= set(predictions.columns)
+
+
+@pytest.fixture
+def synthetic_images(tmp_path):
+    """make_samples() with real 64x48 JPEG files, so images load from disk."""
+    from PIL import Image
+
+    samples = make_samples()
+    generator = np.random.default_rng(0)
+    for path in samples["image_path"]:
+        file = tmp_path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        pixels = generator.integers(0, 255, (48, 64, 3), dtype=np.uint8)
+        Image.fromarray(pixels).save(file)
+    samples["image_path"] = [str(tmp_path / path) for path in samples["image_path"]]
+    samples.to_csv(tmp_path / "samples.csv", index=False)
+    return tmp_path
+
+
+def test_image_data_module_gives_224_pixel_tensors_and_no_test_images(synthetic_images):
+    module = ImageDataModule(str(synthetic_images / "samples.csv"), "dinov2_small", 0)
+    module.setup("fit")
+    image, label = module.training_dataset[0]
+    assert tuple(image.shape) == (3, 224, 224)
+    assert label in range(len(CLASSES))
+    everything = pd.concat([module.training_samples, module.validation_samples])
+    assert "test" not in set(everything["split"])
+
+
+def test_fine_tuning_fast_dev_run_with_random_weights(synthetic_images):
+    with initialize_config_dir(config_dir=CONFIG_DIRECTORY, version_base="1.3"):
+        cfg = compose(
+            config_name="train",
+            overrides=[
+                "experiment=m6_finetune",
+                f"data.samples_csv={synthetic_images / 'samples.csv'}",
+                f"paths.output_dir={synthetic_images / 'run'}",
+                "model.pretrained=false",
+                "folds=[0]",
+                "+trainer.fast_dev_run=true",
+            ],
+        )
+    mean_macro_f1, metrics, _ = train(cfg)
+    assert 0.0 <= mean_macro_f1 <= 1.0
+    assert set(metrics["task"]) == {"genus", "genus (image level)"}
+
+
+def test_refit_uses_the_median_best_epoch_and_the_recorded_learning_rate():
+    best_epochs = pd.DataFrame(
+        {"fold": range(5), "best_epoch": [3, 9, 5, 7, 1], "learning_rate": 2e-4}
+    )
+    assert refit_settings(best_epochs) == (6, 2e-4)
+    without_rate = pd.DataFrame({"fold": [0, 1], "best_epoch": [2, 4], "learning_rate": None})
+    assert refit_settings(without_rate) == (4, None)
+
+
+def test_final_test_guard_and_source_run_lookup(tmp_path):
+    assert previous_final_tests(tmp_path / "final_test") == []
+    (tmp_path / "final_test" / "2026-12-15_09-00-00").mkdir(parents=True)
+    (tmp_path / "final_test" / "2026-12-15_09-00-00" / "metrics.csv").write_text("x\n")
+    assert len(previous_final_tests(tmp_path / "final_test")) == 1
+
+    experiment = tmp_path / "m2"
+    for name in ["2026-12-14_10-00-00", "2026-12-14_11-00-00", "multirun_2026-12-14_12-00-00"]:
+        (experiment / name).mkdir(parents=True)
+        (experiment / name / "best_epochs.csv").write_text("fold,best_epoch\n0,1\n")
+    assert latest_cross_validation_run(experiment).name == "2026-12-14_11-00-00"
+
+
+def test_test_metrics_score_per_tree_with_intervals():
+    tree_ids = pd.Series(["a", "a", "b", "c"])
+    labels = np.array(["Acer", "Acer", "Tilia", "Other"])
+    probabilities = np.array([[0.9, 0.05, 0.05], [0.4, 0.5, 0.1], [0.1, 0.8, 0.1], [0.2, 0.2, 0.6]])
+    metrics, predictions = metrics_on_test_split("M test", tree_ids, labels, probabilities, CLASSES)
+    tree_f1 = metrics[(metrics["task"] == "genus") & (metrics["metric"] == "macro_f1")].iloc[0]
+    assert tree_f1["fold"] == "test"
+    assert tree_f1["value"] == 1.0
+    assert tree_f1["trees"] == 3
+    assert not np.isnan(tree_f1["ci_low"])
+    assert list(predictions["tree_id"]) == ["a", "b", "c"]

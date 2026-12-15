@@ -1,0 +1,9 @@
+# Linear regression head on frozen embeddings, L1 loss (rung M7). The data module adds
+# input_dimension and the training target's mean and standard deviation.
+_target_: treewatch.training.modules.TreeRegressorModule
+dropout: 0.0
+optimizer:
+  _target_: torch.optim.AdamW
+  _partial_: true
+  lr: 0.001
+  weight_decay: 0.1
