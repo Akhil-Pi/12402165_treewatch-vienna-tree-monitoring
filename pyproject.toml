@@ -24,6 +24,7 @@ dependencies = [
     "torch>=2.15",
     "torchmetrics>=1.0",
     "torchvision>=0.29",
+    "shap>=0.54.1",
 ]
 
 [project.scripts]
