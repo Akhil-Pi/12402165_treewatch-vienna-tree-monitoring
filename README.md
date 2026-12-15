@@ -109,15 +109,6 @@ uv run treewatch plot-results           # -> reports/figures/ (learning curves, 
 uv run treewatch explain                # -> reports/figures/ (worst mistakes, coverage, Grad-CAM, SHAP)
 ```
 
-Prediction with the evaluated model (exported once, then usable without the training data):
-
-```powershell
-uv sync --group serving                 # onnx, onnxscript, onnxruntime
-uv run python -m treewatch.training.export_model experiment=s1_best   # -> runs/deploy/s1_best/ (head.pt, model.onnx, model_card.json)
-uv run treewatch check-export           # -> reports/serving.md (PyTorch vs ONNX vs int8, development photos only)
-uv run treewatch predict photo1.jpg photo2.jpg   # genus top-3 for one tree; --backend torch, --json
-```
-
 Optional extras, each in its own dependency group so the core install stays small:
 
 ```powershell
@@ -151,19 +142,19 @@ Each command has `--help`. Re-running a stage after adding photos regenerates ev
 | `unsure` | A best guess; not used for training |
 | `no_tree` | No register tree fits (for example, trees not in the city register) |
 
-For a `no_tree` visit, **owner genus** records the genus identified by hand, spelled as in the register. Scores are computed only on register-matched trees; trees with an owner genus may only add training data.
+For a `no_tree` visit, the genus can be identified by hand (column `owner_genus`, spelled as in the register). Scores are computed only on register-matched trees; trees with a hand-identified genus only add training data.
 
 Choices are saved in the browser. **Download tree_matches.csv** writes all visits. Save the download as `manifests/tree_matches.csv` and run `treewatch check-matches`.
 
 **Dataset.** Each photo and each kept video frame of a matched tree is one sample. Register trees (`sure` and `genus_only` matches) take their genus from the register; trunk circumference and height class only from `sure` matches. Genus classes are the genera with at least 5 register trees; the rest is Other. A tree is evaluated from its photos (its frames only if it has no photo), so adding frames to training never changes the evaluation set.
 
-**Splits.** About 20% of register trees are test trees, chosen by a hash of `BAUM_ID`, so adding trees never moves an existing one. The test split is used once, for the final model. The other register trees are split into 5 folds stratified by genus class; all images of a tree stay in one fold. Trees with only an owner genus are added to training in every fold and never validated.
+**Splits.** About 20% of register trees are test trees, chosen by a hash of `BAUM_ID`, so adding trees never moves an existing one. The test split is used once, for the final model. The other register trees are split into 5 folds stratified by genus class; all images of a tree stay in one fold. Trees with a hand-identified genus are added to training in every fold and never validated.
 
 **Metric.** Genus macro-F1 per tree (mean of the class probabilities over a tree's images), mean ± standard deviation over the 5 folds, plus the pooled value over all validation trees with a 95% bootstrap interval over trees. Also accuracy and top-3 accuracy; for size, MAE (circumference) and exact and within-one-class accuracy (height).
 
-**Classes and target.** Six genus classes: Acer, Celtis, Fraxinus, Platanus, Populus and Other. Target: pooled genus macro-F1 per tree of at least **0.42**, the best baseline (B2 colour + texture forest with the owner-genus trees, 0.32) plus 0.10. See [baseline results](reports/results.md).
+**Classes and target.** Six genus classes: Acer, Celtis, Fraxinus, Platanus, Populus and Other. Target: pooled genus macro-F1 per tree of at least **0.42**, the best baseline (B2 colour + texture forest with the hand-identified trees, 0.32) plus 0.10. See [baseline results](reports/results.md).
 
-**Models.** Each experiment trains on all 5 folds in one call, with class-balanced cross-entropy; owner-genus trees are in every training fold, as in the best baseline. Each fold keeps the epoch with the best validation per-tree macro-F1 (early stopping and checkpointing). Results are reported per tree and per image.
+**Models.** Each experiment trains on all 5 folds in one call, with class-balanced cross-entropy; hand-identified trees are in every training fold, as in the best baseline. Each fold keeps the epoch with the best validation per-tree macro-F1 (early stopping and checkpointing). Results are reported per tree and per image.
 
 | Rung | What changes | Config |
 |---|---|---|
@@ -183,7 +174,7 @@ Choices are saved in the browser. **Download tree_matches.csv** writes all visit
 | | Value |
 |---|---|
 | Target | 0.42 pooled (best baseline 0.32 + 0.10) |
-| Best baseline, cross-validation (B2 + owner trees) | 0.320 [0.192, 0.429], 52 trees |
+| Best baseline, cross-validation (B2 + hand-identified trees) | 0.320 [0.192, 0.429], 52 trees |
 | Chosen model, cross-validation (S1, best of 36 sweep points) | 0.736 [0.589, 0.844] pooled; 0.715 ± 0.166 over folds |
 | **Chosen model, test split (evaluated once)** | **0.550 [0.244, 0.784]**, 16 trees; accuracy 0.625, top-3 0.812 |
 
@@ -195,23 +186,19 @@ The configuration was chosen by the highest mean fold macro-F1 before the test s
 
 Diagnostics and explanations (cross-validation predictions of S1): [worst mistakes](reports/figures/worst_mistakes.png), [coverage curve](reports/figures/coverage_curve.png), [Grad-CAM](reports/figures/grad_cam.png), [SHAP for B2](reports/figures/shap_b2.png). All learning curves are in [reports/figures](reports/figures).
 
-**3D feasibility probe.** Structure from motion (COLMAP via pycolmap) on three existing videos, chosen by the owner from a ranking of sideways camera motion (parallax from optical flow; test-tree videos excluded). The existing videos have no scale marker, so the reconstructions have no metric scale. The rule for going ahead with a marker-based geometric baseline (G1) was fixed before running: at least 2 of 3 clips register at least 60% of their frames and show a visible trunk. Numbers in [reconstruction probe](reports/reconstruction_probe.md). COLMAP's incremental mapping is not deterministic: in a first run the Pyrus clip registered 2 of 34 frames, in the run reported here all 34.
+**3D feasibility probe.** Structure from motion (COLMAP via pycolmap) on three existing videos, chosen from a ranking of sideways camera motion (parallax from optical flow; test-tree videos excluded). The existing videos have no scale marker, so the reconstructions have no metric scale. The rule for going ahead with a marker-based geometric baseline (G1) was fixed before running: at least 2 of 3 clips register at least 60% of their frames and show a visible trunk. Numbers in [reconstruction probe](reports/reconstruction_probe.md). COLMAP's incremental mapping is not deterministic: in a first run the Pyrus clip registered 2 of 34 frames, in the run reported here all 34.
 
-| Acer (owner genus) | Celtis australis (register) |
+| Acer (identified by hand) | Celtis australis (register) |
 |---|---|
 | ![Reconstruction Acer](reports/figures/reconstruction_20261105_112855.png) | ![Reconstruction Celtis](reports/figures/reconstruction_20261108_112656.png) |
 
-*TODO: go/no-go for G1, your call on the trunk criterion.*
+**Insights.**
 
-**Serving.** `export_model` repeats the refit of the single test evaluation (same development trees, 28 epochs, seed, deterministic) and stops unless its per-epoch training loss equals the logged refit; it matched exactly, so the exported model is the evaluated one (test macro-F1 0.550). The model is exported to ONNX as one graph (DINOv2-small backbone, feature standardisation, MLP head); `predict` averages the photo probabilities per tree, as the evaluation does, and its preprocessing needs only numpy and PIL. A test checks the ONNX logits against PyTorch on a tiny model. Size, latency and agreement of PyTorch, ONNX and a dynamic int8 ONNX are in [serving](reports/serving.md). Weights are not in Git; they will be published as a GitHub release with the demo.
-
-**Insights.** *Draft points for the owner to confirm, reword or delete; not yet my wording:*
-
-- *TODO (owner): self-supervised DINOv2 features vs ImageNet ResNet-50 (M2 0.615 vs M1 0.381 over folds).*
-- *TODO (owner): best-epoch selection on about 10 validation trees per fold is optimistic: averaged over epochs 5 and later, the validation macro-F1 per tree is 0.53 (M2), 0.50 (S1), 0.48 (M6). The test result (0.550) is below the cross-validated 0.736.*
-- *TODO (owner): fine-tuning the last block (M6) did not beat frozen features with this little data.*
-- *TODO (owner): video frames: M4 vs M2 mixed (pooled up, fold mean down); frames are part of the S1 winner.*
-- *TODO (owner): circumference from a photo without scale: M7 MAE 62 cm vs 73 cm for the per-genus register median (B1), 14 trees.*
+- Self-supervised DINOv2 features work much better than ImageNet ResNet-50 features: 0.615 vs 0.381 macro-F1 over folds (M2 vs M1).
+- Picking the best epoch on about 10 validation trees per fold is optimistic. Averaged over epochs 5 and later, validation macro-F1 is 0.53 (M2), 0.50 (S1) and 0.48 (M6), and the test result (0.550) is below the cross-validated 0.736.
+- Fine-tuning the last backbone block (M6) did not beat frozen features with this little data.
+- Video frames gave mixed results (M4 vs M2: pooled score up, fold mean down); the best sweep point (S1) uses them.
+- Trunk circumference from a photo without a scale reference is hard: M7 reaches an MAE of 62 cm vs 73 cm for the per-genus register median (B1), on 14 trees.
 
 ## Data
 
