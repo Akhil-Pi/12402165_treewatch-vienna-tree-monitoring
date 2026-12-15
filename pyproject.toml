@@ -32,7 +32,16 @@ treewatch = "treewatch.cli:main"
 
 [dependency-groups]
 dev = ["pytest", "ruff"]
+fastai = [
+    "fastai==2.8.12",
+    "fastdownload==0.0.8",
+    "fastprogress==1.0.3",
+    "plum-dispatch==2.5.7",
+]
 notebooks = ["ipykernel"]
+reconstruction = [
+    "pycolmap==3.11.1",
+]
 
 [tool.uv]
 default-groups = ["dev", "notebooks"]
