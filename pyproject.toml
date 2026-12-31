@@ -31,6 +31,9 @@ dependencies = [
 treewatch = "treewatch.cli:main"
 
 [dependency-groups]
+demo = [
+    "gradio==6.34.0",
+]
 dev = ["pytest", "ruff"]
 fastai = [
     "fastai==2.8.12",
@@ -41,6 +44,11 @@ fastai = [
 notebooks = ["ipykernel"]
 reconstruction = [
     "pycolmap==3.11.1",
+]
+serving = [
+    "onnx==1.23.2",
+    "onnxruntime==1.32.0",
+    "onnxscript==0.7.2",
 ]
 
 [tool.uv]

@@ -13,7 +13,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies
-        run: uv sync --locked --no-group notebooks
+        run: uv sync --locked --no-group notebooks --group serving --group demo
       - name: Lint
         run: uv run ruff check .
       - name: Format
