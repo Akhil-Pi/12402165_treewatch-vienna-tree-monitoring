@@ -12,11 +12,11 @@ Take an ordinary phone photo of a street or park tree in Vienna and have a model
 
 ## Status
 
-The data pipeline runs from raw files to a labelled dataset with a fixed test split, grouped cross-validation folds and baselines, as CLI commands with tests and CI. A training layer (PyTorch Lightning + Hydra) trains heads on frozen backbone features, fine-tunes a backbone and runs hyperparameter sweeps, all on the same folds and metric. The chosen configuration is evaluated once on the held-out test split. Reports: [dataset](reports/dataset.md), [results](reports/results.md), [sweep](reports/sweep.md). Next (Assignment 3): a demo application and a report.
+The data pipeline runs from raw files to a labelled dataset with a fixed test split, grouped cross-validation folds and baselines, as CLI commands with tests and CI. A training layer (PyTorch Lightning + Hydra) trains heads on frozen backbone features, fine-tunes a backbone and runs hyperparameter sweeps, all on the same folds and metric. The chosen configuration is evaluated once on the held-out test split. Reports: [dataset](reports/dataset.md), [results](reports/results.md), [sweep](reports/sweep.md), [serving](reports/serving.md). A local web demo predicts the genus from uploaded photos. Next (Assignment 3): more trees, the marker-based size baseline and the final report.
 
 ## Architecture
 
-Every box is one CLI command that reads files and writes one output file. Files written by hand (`visit_overrides.csv`, `tree_matches.csv`) are only read by code, never written. Solid boxes exist; dashed boxes come later.
+Every box is one CLI command that reads files and writes one output file. Files written by hand (`visit_overrides.csv`, `tree_matches.csv`) are only read by code, never written.
 
 ```mermaid
 flowchart LR
@@ -49,10 +49,9 @@ flowchart LR
     TM2 --> EX[explain<br/>Grad-CAM, SHAP] --> FG
     TM2 --> FTS[training.final_test<br/>test split, once] --> TT2[(runs/final_test/metrics.csv)]
     TT2 --> RR
-    FTS -.-> APP[demo application]
-
-    classDef later stroke-dasharray: 5 5
-    class APP later
+    TM2 --> XP[training.export_model<br/>same refit, ONNX] --> OX[(runs/deploy/)]
+    OX --> CE[check-export] --> SV[(reports/serving.md)]
+    OX --> APP[predict, demo]
 ```
 
 | Module | Role |
@@ -70,8 +69,10 @@ flowchart LR
 | `baselines.py` | B0 majority, B1 register statistics, B2 colour + texture random forest |
 | `reports.py` | `reports/dataset.md` and `reports/results.md` |
 | `features.py` | Frozen timm backbones (ResNet-50, DINOv2-small), embedding cache per backbone |
-| `training/` | Lightning data modules (embeddings, images with augmentation) and modules (genus heads, fine-tuning, size regression); `train.py` runs all 5 folds in one Hydra call; `final_test.py` evaluates the chosen configuration once on the test split |
+| `training/` | Lightning data modules (embeddings, images with augmentation) and modules (genus heads, fine-tuning, size regression); `train.py` runs all 5 folds in one Hydra call; `final_test.py` evaluates the chosen configuration once on the test split; `export_model.py` saves that model as ONNX |
 | `explain.py` | Worst mistakes, coverage curve, Grad-CAM (ported from pytorch-cnn-visualizations), SHAP for the B2 forest |
+| `inference.py` | Predict a tree from its photos with the exported model (numpy and onnxruntime, no PyTorch) |
+| `demo.py` | Local web page around `inference.py` (Gradio) |
 | `plots.py` | Learning curves, confusion matrices and explanation figures for `reports/figures/` |
 | `cli.py` | `treewatch <command>` |
 
@@ -107,6 +108,16 @@ uv run treewatch sweep-summary          # -> reports/sweep.md
 uv run treewatch report-results         # -> reports/results.md (latest runs/*/metrics.csv per experiment)
 uv run treewatch plot-results           # -> reports/figures/ (learning curves, confusion matrices)
 uv run treewatch explain                # -> reports/figures/ (worst mistakes, coverage, Grad-CAM, SHAP)
+```
+
+Predict the genus of a tree from its photos:
+
+```powershell
+uv sync --group serving --group demo    # onnxruntime, gradio
+uv run python -m treewatch.training.export_model experiment=s1_best   # -> runs/deploy/s1_best/ (once)
+uv run treewatch predict photo1.jpg photo2.jpg   # top-3 genera for one tree
+uv run treewatch demo                   # the same as a web page on http://127.0.0.1:7860
+uv run treewatch check-export           # -> reports/serving.md (PyTorch vs ONNX vs int8)
 ```
 
 Optional extras, each in its own dependency group so the core install stays small:
@@ -191,6 +202,8 @@ Diagnostics and explanations (cross-validation predictions of S1): [worst mistak
 | Acer (identified by hand) | Celtis australis (register) |
 |---|---|
 | ![Reconstruction Acer](reports/figures/reconstruction_20261105_112855.png) | ![Reconstruction Celtis](reports/figures/reconstruction_20261108_112656.png) |
+
+**Prediction and demo.** The exported model is the one evaluated on the test split: the export repeats the same training and stops if the training loss differs. `predict` and `demo` average the class probabilities over all photos of a tree, as in the evaluation. The demo runs only on the local computer and deletes uploaded photos within about two hours. Size, speed and agreement with PyTorch are in [serving](reports/serving.md). The model weights are not in Git.
 
 **Insights.**
 
