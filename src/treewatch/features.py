@@ -10,8 +10,9 @@ import numpy as np
 import pandas as pd
 import timm
 import torch
-from PIL import Image, ImageOps
 
+# One decoding rule for training and serving; the serving side must not need torch.
+from treewatch.inference import load_image
 from treewatch.splits import SPLIT_TEST
 
 # Name -> (timm model, image size in pixels). DINOv2 is a ViT (patch 14); 224 px keeps it
@@ -91,14 +92,6 @@ def training_transform(backbone: str):
         mean=config["mean"],
         std=config["std"],
     )
-
-
-def load_image(path: Path) -> Image.Image:
-    """RGB image turned upright by its EXIF orientation, as the phone showed it."""
-    with Image.open(path) as image:
-        # Decode at reduced size first: the 4000 px photos are cut to 224 px anyway.
-        image.draft("RGB", (1024, 1024))
-        return ImageOps.exif_transpose(image).convert("RGB")
 
 
 def embed_images(
