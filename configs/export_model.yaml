@@ -1,0 +1,10 @@
+# Save the evaluated model: python -m treewatch.training.export_model experiment=<evaluated>
+# Same configuration tree as train.yaml; the refit is repeated exactly and checked against the
+# logged refit of the single test evaluation, then exported to ONNX.
+defaults:
+  - train
+  - _self_
+
+hydra:
+  run:
+    dir: runs/deploy/${experiment_name}

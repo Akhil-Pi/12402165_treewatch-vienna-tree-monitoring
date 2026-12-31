@@ -9,12 +9,13 @@ looking at the test trees, then predicts them once. A second run is refused unle
 `allow_repeat=true`, which the README must then state.
 """
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import hydra
 import numpy as np
 import pandas as pd
-from lightning import Trainer, seed_everything
+from lightning import LightningDataModule, LightningModule, Trainer, seed_everything
 from lightning.pytorch.loggers import CSVLogger
 from omegaconf import DictConfig, open_dict
 
@@ -23,6 +24,7 @@ from treewatch.baselines import METRIC_COLUMNS, TEST_FOLD, genus_metric_rows
 from treewatch.training.train import IMAGE_TASK, TREE_TASK, labels_of, predict
 
 FINAL_TEST_DIRECTORY = Path("runs/final_test")
+REFIT_LOG_NAME = "refit"
 
 
 def previous_final_tests(final_test_directory: Path = FINAL_TEST_DIRECTORY) -> list[Path]:
@@ -74,12 +76,24 @@ def metrics_on_test_split(
     return pd.DataFrame(rows).reindex(columns=METRIC_COLUMNS), predictions
 
 
-def final_test(cfg: DictConfig) -> pd.DataFrame:
-    if previous_final_tests() and not cfg.allow_repeat:
-        raise SystemExit(
-            f"the test split was already evaluated ({previous_final_tests()[0]}); "
-            "rerun only with allow_repeat=true and say so in the README"
-        )
+@dataclass
+class FinalRefit:
+    """The model refit on every development tree, with what it was refit like."""
+
+    model: LightningModule
+    datamodule: LightningDataModule
+    source_run: Path
+    epochs: int
+    learning_rate: float | None
+
+
+def refit_final_model(cfg: DictConfig, output_directory: Path) -> FinalRefit:
+    """Train the chosen configuration on all development trees, as the final evaluation does.
+
+    Shared by the single test evaluation and the model export, so the exported model is the
+    evaluated one. Only the training data loader is used: no validation during the refit, so the
+    test trees cannot influence training in any way.
+    """
     source_run = latest_cross_validation_run(Path("runs") / cfg.experiment_name)
     epochs, learning_rate = refit_settings(pd.read_csv(source_run / "best_epochs.csv"))
     print(f"refit like {source_run}: {epochs} epochs, learning rate {learning_rate}")
@@ -92,8 +106,6 @@ def final_test(cfg: DictConfig) -> pd.DataFrame:
     datamodule = hydra.utils.instantiate(cfg.data)
     datamodule.setup("fit")
     model = hydra.utils.instantiate(cfg.model, **datamodule.model_arguments())
-    output_directory = Path(cfg.paths.output_dir)
-    # No validation during the refit: the test trees must not influence training in any way.
     trainer = Trainer(
         accelerator="cpu",
         devices=1,
@@ -105,11 +117,23 @@ def final_test(cfg: DictConfig) -> pd.DataFrame:
         enable_progress_bar=False,
         enable_model_summary=False,
         deterministic=True,
-        logger=CSVLogger(output_directory, name="refit", version=""),
+        logger=CSVLogger(output_directory, name=REFIT_LOG_NAME, version=""),
         log_every_n_steps=1,
     )
     trainer.fit(model, train_dataloaders=datamodule.train_dataloader())
-    probabilities = predict(model, datamodule.val_dataloader())
+    return FinalRefit(model, datamodule, source_run, epochs, learning_rate)
+
+
+def final_test(cfg: DictConfig) -> pd.DataFrame:
+    if previous_final_tests() and not cfg.allow_repeat:
+        raise SystemExit(
+            f"the test split was already evaluated ({previous_final_tests()[0]}); "
+            "rerun only with allow_repeat=true and say so in the README"
+        )
+    output_directory = Path(cfg.paths.output_dir)
+    refit = refit_final_model(cfg, output_directory)
+    datamodule = refit.datamodule
+    probabilities = predict(refit.model, datamodule.val_dataloader())
     metrics, predictions = metrics_on_test_split(
         cfg.display_name,
         datamodule.validation_tree_ids,
@@ -121,7 +145,8 @@ def final_test(cfg: DictConfig) -> pd.DataFrame:
     metrics.to_csv(output_directory / "metrics.csv", index=False, lineterminator="\n")
     predictions.to_csv(output_directory / "predictions.csv", index=False, lineterminator="\n")
     (output_directory / "source_run.txt").write_text(
-        f"{source_run.as_posix()}\nepochs={epochs}\nlearning_rate={learning_rate}\n",
+        f"{refit.source_run.as_posix()}\nepochs={refit.epochs}\n"
+        f"learning_rate={refit.learning_rate}\n",
         encoding="utf-8",
     )
     return metrics
