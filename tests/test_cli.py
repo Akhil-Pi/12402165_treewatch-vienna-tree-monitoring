@@ -23,6 +23,8 @@ PIPELINE_COMMANDS = [
     "explain",
     "rank-videos",
     "field-kit",
+    "check-export",
+    "demo",
 ]
 
 
@@ -41,6 +43,13 @@ def test_reconstruct_probe_needs_a_video():
         build_parser().parse_args(["reconstruct-probe"])
     arguments = build_parser().parse_args(["reconstruct-probe", "--video", "a.mp4"])
     assert arguments.video == ["a.mp4"]
+
+
+def test_predict_needs_photos():
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["predict"])
+    arguments = build_parser().parse_args(["predict", "a.jpg", "b.jpg", "--backend", "torch"])
+    assert arguments.photos == ["a.jpg", "b.jpg"] and arguments.backend == "torch"
 
 
 def test_template_command_refuses_to_write_the_owner_file():

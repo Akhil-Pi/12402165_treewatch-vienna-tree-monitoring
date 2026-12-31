@@ -8,6 +8,7 @@ import argparse
 import os
 from pathlib import Path, PurePath
 
+import numpy as np
 import pandas as pd
 
 from treewatch import (
@@ -550,6 +551,67 @@ def run_reconstruct_probe(arguments: argparse.Namespace) -> None:
     print(f"wrote {arguments.output}")
 
 
+def run_predict(arguments: argparse.Namespace) -> None:
+    import json
+
+    from treewatch.inference import TreePredictor
+
+    predictor = TreePredictor(arguments.model_directory, arguments.backend)
+    prediction = predictor.predict_tree([Path(photo) for photo in arguments.photos])
+    if arguments.json:
+        print(json.dumps(prediction, indent=2))
+        return
+    print(f"tree ({len(arguments.photos)} photos, mean of the photo probabilities):")
+    for genus, probability in prediction["tree"]:
+        print(f"  {genus:<10} {probability:.2f}")
+    for image in prediction["images"]:
+        genus, probability = image["top"]
+        print(f"{image['image']}: {genus} {probability:.2f}")
+
+
+def run_demo(arguments: argparse.Namespace) -> None:
+    from treewatch.demo import launch_app
+
+    launch_app(arguments.model_directory, arguments.port)
+
+
+def run_check_export(arguments: argparse.Namespace) -> None:
+    from treewatch import inference
+
+    directory = arguments.model_directory
+    card = inference.read_model_card(directory)
+    quantized_path = directory / inference.QUANTIZED_ONNX_FILE
+    inference.quantize_int8(directory / inference.ONNX_FILE, quantized_path)
+    photos = inference.development_photo_paths(dataset.read_samples(arguments.samples_csv))
+    reference = inference.TreePredictor(directory, "torch")
+    images = reference.image_batch(photos)
+    reference_logits = reference.backend.logits(images)
+    rows = []
+    for name, backend, file_name in [
+        ("PyTorch", "torch", inference.ONNX_FILE),
+        ("ONNX", "onnx", inference.ONNX_FILE),
+        ("ONNX int8 (dynamic)", "onnx", inference.QUANTIZED_ONNX_FILE),
+    ]:
+        if backend == "torch":
+            logits, size_mb = reference_logits, np.nan
+        else:
+            logits = inference.OnnxBackend(directory / file_name).logits(images)
+            size_mb = (directory / file_name).stat().st_size / 1e6
+        rows.append(
+            {
+                "variant": name,
+                "size_mb": size_mb,
+                "latency_ms": inference.latency_in_fresh_process(directory, backend, file_name),
+                **inference.logit_agreement(reference_logits, logits),
+            }
+        )
+    table = pd.DataFrame(rows)
+    print(table.round(6).to_string(index=False))
+    ensure_parent_directory(arguments.output)
+    arguments.output.write_text(reports.serving_report(card, table, len(photos)), encoding="utf-8")
+    print(f"wrote {arguments.output}")
+
+
 def run_field_kit(arguments: argparse.Namespace) -> None:
     from treewatch import field_kit
 
@@ -806,6 +868,37 @@ def build_parser() -> argparse.ArgumentParser:
         "--output-directory", type=Path, default=Path("data/interim/field_kit")
     )
     field_kit_command.set_defaults(handler=run_field_kit)
+
+    predict_command = commands.add_parser(
+        "predict", help="genus of one tree from its photos (exported model)"
+    )
+    predict_command.add_argument("photos", nargs="+", help="photos of one tree")
+    predict_command.add_argument(
+        "--model-directory", type=Path, default=Path("runs/deploy/s1_best")
+    )
+    predict_command.add_argument("--backend", choices=["onnx", "torch"], default="onnx")
+    predict_command.add_argument("--json", action="store_true", help="print JSON")
+    predict_command.set_defaults(handler=run_predict)
+
+    demo_command = commands.add_parser(
+        "demo", help="local web page: upload photos of one tree, get its genus"
+    )
+    demo_command.add_argument("--model-directory", type=Path, default=Path("runs/deploy/s1_best"))
+    demo_command.add_argument("--port", type=int, default=7860)
+    demo_command.set_defaults(handler=run_demo)
+
+    check_export_command = commands.add_parser(
+        "check-export",
+        help="write reports/serving.md: PyTorch vs ONNX vs int8 on development photos",
+    )
+    check_export_command.add_argument(
+        "--model-directory", type=Path, default=Path("runs/deploy/s1_best")
+    )
+    check_export_command.add_argument(
+        "--samples-csv", type=Path, default=Path("manifests/labelled_samples.csv")
+    )
+    check_export_command.add_argument("--output", type=Path, default=Path("reports/serving.md"))
+    check_export_command.set_defaults(handler=run_check_export)
 
     explain_command = commands.add_parser(
         "explain",
