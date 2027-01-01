@@ -1,0 +1,230 @@
+{
+  "schema_version": 1,
+  "diagram_type": "dataflow",
+  "meta": {
+    "title": "From tree photos to a genus",
+    "output": "demo_flow.html",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/Akhil-Pi/12402165_treewatch-vienna-tree-monitoring",
+      "revision": "b8da8892d8fa4df9fe6df127ed5f7e4dcb37af3d"
+    },
+    "legend": {
+      "entries": {
+        "emphasis": {
+          "label": "Path to the answer"
+        },
+        "default": {
+          "label": "Photo guesses and errors"
+        }
+      }
+    }
+  },
+  "stages": [
+    {
+      "label": "Input"
+    },
+    {
+      "label": "Check, prepare"
+    },
+    {
+      "label": "Predict"
+    },
+    {
+      "label": "Show"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "photos",
+      "type": "external",
+      "icon": "upload",
+      "label": "Tree photos",
+      "sublabel": "all of one tree",
+      "stage": 0,
+      "sources": [
+        {
+          "path": "src/treewatch/demo.py",
+          "line": 130,
+          "end_line": 135,
+          "label": "identify"
+        }
+      ]
+    },
+    {
+      "id": "prepare",
+      "type": "backend",
+      "label": "Prepare",
+      "sublabel": "crop the middle",
+      "stage": 1,
+      "sources": [
+        {
+          "path": "src/treewatch/inference.py",
+          "line": 23,
+          "end_line": 27,
+          "label": "load_image"
+        },
+        {
+          "path": "src/treewatch/inference.py",
+          "line": 39,
+          "end_line": 56,
+          "label": "preprocess"
+        }
+      ]
+    },
+    {
+      "id": "model",
+      "type": "backend",
+      "icon": "brain",
+      "label": "Model",
+      "sublabel": "DINOv2-small",
+      "stage": 2,
+      "sources": [
+        {
+          "path": "src/treewatch/inference.py",
+          "line": 78,
+          "end_line": 90,
+          "label": "OnnxBackend"
+        },
+        {
+          "path": "src/treewatch/inference.py",
+          "line": 130,
+          "end_line": 134,
+          "label": "probabilities"
+        }
+      ],
+      "row": 0
+    },
+    {
+      "id": "combine",
+      "type": "backend",
+      "icon": "chart",
+      "label": "Rank genera",
+      "sublabel": "tree and photos",
+      "stage": 2,
+      "sources": [
+        {
+          "path": "src/treewatch/inference.py",
+          "line": 141,
+          "end_line": 151,
+          "label": "tree_prediction"
+        }
+      ],
+      "row": 1
+    },
+    {
+      "id": "answer",
+      "type": "frontend",
+      "icon": "success",
+      "label": "Tree answer",
+      "sublabel": "top 3 genera",
+      "stage": 3,
+      "sources": [
+        {
+          "path": "src/treewatch/demo.py",
+          "line": 78,
+          "end_line": 97,
+          "label": "answer_html"
+        }
+      ]
+    },
+    {
+      "id": "captions",
+      "type": "frontend",
+      "label": "Photo guesses",
+      "sublabel": "top 1 for each",
+      "stage": 3,
+      "sources": [
+        {
+          "path": "src/treewatch/demo.py",
+          "line": 62,
+          "end_line": 65,
+          "label": "photo_captions"
+        }
+      ]
+    },
+    {
+      "id": "problem",
+      "type": "frontend",
+      "icon": "failure",
+      "label": "Error message",
+      "sublabel": "no prediction",
+      "stage": 1,
+      "sources": [
+        {
+          "path": "src/treewatch/demo.py",
+          "line": 132,
+          "end_line": 138,
+          "label": "identify"
+        }
+      ]
+    }
+  ],
+  "flows": [
+    {
+      "id": "files",
+      "from": "photos",
+      "to": "prepare",
+      "label": "photo files",
+      "variant": "emphasis"
+    },
+    {
+      "id": "pixels",
+      "from": "prepare",
+      "to": "model",
+      "label": "224 × 224 px",
+      "variant": "emphasis"
+    },
+    {
+      "id": "probabilities",
+      "from": "model",
+      "to": "combine",
+      "label": "6 probabilities",
+      "variant": "emphasis"
+    },
+    {
+      "id": "tree",
+      "from": "combine",
+      "to": "answer",
+      "label": "mean of photos",
+      "variant": "emphasis"
+    },
+    {
+      "id": "each",
+      "from": "combine",
+      "to": "captions",
+      "label": "each photo"
+    },
+    {
+      "id": "none",
+      "from": "photos",
+      "to": "problem",
+      "label": "no photos"
+    },
+    {
+      "id": "unreadable",
+      "from": "prepare",
+      "to": "problem",
+      "label": "unreadable file"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Private",
+      "items": [
+        "Runs only on this computer",
+        "Uploads are deleted within about two hours"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "How often it is right",
+      "items": [
+        "Right on 10 of 16 test trees",
+        "It knows 5 genera; the rest is Other"
+      ]
+    }
+  ]
+}

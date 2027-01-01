@@ -41,6 +41,7 @@ flowchart LR
     MT --> RR[report-results] --> RES[(reports/results.md)]
     LS --> RD[report-dataset] --> DS[(reports/dataset.md)]
     LS --> EM[embed<br/>frozen ResNet-50, DINOv2] --> EC[(embedding cache)]
+    EC --> FS[fair-scores<br/>whole places held out] --> FSR[(reports/fair_scores.md)]
     EC --> TR[training.train<br/>Lightning + Hydra] --> TM2[(runs/experiment/metrics.csv)]
     TM2 --> RR
     TM2 --> PR[plot-results] --> FG[(reports/figures)]
@@ -66,8 +67,10 @@ flowchart LR
 | `dataset.py` | Labelled samples: labels from the register via `BAUM_ID`, genus classes |
 | `splits.py` | Sticky test split (hash of `BAUM_ID`), 5 grouped, stratified folds |
 | `evaluation.py` | Per-tree aggregation, macro-F1, top-3, MAE, within-one, bootstrap intervals |
+| `places.py` | Groups trees into places (linked by steps of at most 100 m) |
+| `fair_scores.py`, `fair_score_runs.py` | Practice scores with whole places held out; logistic regression on frozen features; the fixed recipe list and the rule for changing the recipe |
 | `baselines.py` | B0 majority, B1 register statistics, B2 colour + texture random forest |
-| `reports.py` | `reports/dataset.md` and `reports/results.md` |
+| `reports.py` | The tables in `reports/` |
 | `features.py` | Frozen timm backbones (ResNet-50, DINOv2-small), embedding cache per backbone |
 | `training/` | Lightning data modules (embeddings, images with augmentation) and modules (genus heads, fine-tuning, size regression); `train.py` runs all 5 folds in one Hydra call; `final_test.py` evaluates the chosen configuration once on the test split; `export_model.py` saves that model as ONNX |
 | `explain.py` | Worst mistakes, coverage curve, Grad-CAM (ported from pytorch-cnn-visualizations), SHAP for the B2 forest |
@@ -104,6 +107,7 @@ uv run treewatch report-dataset         # -> reports/dataset.md
 uv run treewatch embed                  # -> data/interim/features/<backbone>/embeddings.parquet (no test images)
 uv run python -m treewatch.training.train experiment=m2_dinov2_linear   # -> runs/m2_dinov2_linear/<time>/
 uv run python -m treewatch.training.train experiment=m5_mlp_adamw hparams_search=head_grid   # S1 sweep, 36 points
+uv run treewatch fair-scores            # -> reports/fair_scores.md (held-out places; needs the M2 and S1 runs)
 uv run treewatch sweep-summary          # -> reports/sweep.md
 uv run treewatch report-results         # -> reports/results.md (latest runs/*/metrics.csv per experiment)
 uv run treewatch plot-results           # -> reports/figures/ (learning curves, confusion matrices)
@@ -161,7 +165,12 @@ Choices are saved in the browser. **Download tree_matches.csv** writes all visit
 
 **Splits.** About 20% of register trees are test trees, chosen by a hash of `BAUM_ID`, so adding trees never moves an existing one. The test split is used once, for the final model. The other register trees are split into 5 folds stratified by genus class; all images of a tree stay in one fold. Trees with a hand-identified genus are added to training in every fold and never validated.
 
-**Metric.** Genus macro-F1 per tree (mean of the class probabilities over a tree's images), mean ± standard deviation over the 5 folds, plus the pooled value over all validation trees with a 95% bootstrap interval over trees. Also accuracy and top-3 accuracy; for size, MAE (circumference) and exact and within-one-class accuracy (height).
+**Metric.** Genus macro-F1 per tree (mean of the class probabilities over a tree's images). Two practice scores, both without the test split:
+
+- **New place (main score):** trees linked by steps of at most 100 m form a place. Each of the 10 places is held out once, the model learns from the others, and all 52 trees are then scored together.
+- **Split by tree:** 5 folds, repeated with 20 shuffles. Neighbours of a held-out tree can be in training.
+
+All settings are chosen inside the training trees. The results of the single experiments below still use the first version of the split by tree: mean ± standard deviation over 5 folds, and the pooled value with a 95% bootstrap interval over trees. Also accuracy and top-3 accuracy; for size, MAE (circumference) and exact and within-one-class accuracy (height).
 
 **Classes and target.** Six genus classes: Acer, Celtis, Fraxinus, Platanus, Populus and Other. Target: pooled genus macro-F1 per tree of at least **0.42**, the best baseline (B2 colour + texture forest with the hand-identified trees, 0.32) plus 0.10. See [baseline results](reports/results.md).
 
@@ -180,16 +189,21 @@ Choices are saved in the browser. **Download tree_matches.csv** writes all visit
 | M6b | fastai's default recipe on the same backbone and folds: `vision_learner`, `lr_find`, `fine_tune` (unweighted cross-entropy, fastai's default) | `experiments/fastai_recipe.py` |
 | M7 | Trunk circumference regression on DINOv2-small embeddings | `m7_circumference` |
 
-**Metric, target and achieved** (genus macro-F1 per tree; full tables in [results](reports/results.md), sweep in [sweep](reports/sweep.md)):
+**Metric, target and achieved** (genus macro-F1 per tree; details in [fair scores](reports/fair_scores.md), [results](reports/results.md) and [sweep](reports/sweep.md)):
 
-| | Value |
-|---|---|
-| Target | 0.42 pooled (best baseline 0.32 + 0.10) |
-| Best baseline, cross-validation (B2 + hand-identified trees) | 0.320 [0.192, 0.429], 52 trees |
-| Chosen model, cross-validation (S1, best of 36 sweep points) | 0.736 [0.589, 0.844] pooled; 0.715 ± 0.166 over folds |
-| **Chosen model, test split (evaluated once)** | **0.550 [0.244, 0.784]**, 16 trees; accuracy 0.625, top-3 0.812 |
+| | New place | Split by tree |
+|---|---|---|
+| Target (best baseline 0.32 + 0.10) | | 0.42 |
+| Nearest training tree by GPS, no photo | 0.215 [0.101, 0.260] | 0.404 ± 0.037 |
+| Best baseline (B2 + hand-identified trees) | 0.261 [0.150, 0.312] | 0.331 ± 0.032 |
+| Chosen model (S1) | 0.353 [0.230, 0.398] | 0.513 ± 0.043 |
+| Linear head (M2) | 0.420 [0.240, 0.539] | 0.513 ± 0.043 |
+| Logistic regression (P1), starting recipe for the next models | 0.331 [0.190, 0.386] | 0.495 ± 0.033 |
+| **Chosen model (S1), test split (evaluated once)** | | **0.550 [0.244, 0.784]**, 16 trees; accuracy 0.625, top-3 0.812 |
 
-The configuration was chosen by the highest mean fold macro-F1 before the test split was read. The final model is refit on all development trees for the median best epoch of its folds (28 epochs) and evaluated once; `runs/final_test/` holds the run. The test split contains no Celtis tree; two Other trees predicted as Celtis count as a Celtis F1 of 0.
+**Why not 0.736?** The first practice score of S1 was 0.736. It was too high: each fold kept the epoch that scored best on the same trees that were then scored. With a fixed number of epochs, S1 reaches 0.513. That split also lets neighbouring trees into training, and trees of one genus often stand together: copying the genus of the nearest training tree, without looking at the photo, already scores 0.404. In a new place it scores 0.215.
+
+S1 was chosen by the highest mean fold macro-F1 of the first practice score, before the test split was read. The final model is refit on all development trees for the median best epoch of its folds (28 epochs) and evaluated once; `runs/final_test/` holds the run. The test split contains no Celtis tree; two Other trees predicted as Celtis count as a Celtis F1 of 0.
 
 | Learning curves (S1) | Test confusion matrix |
 |---|---|
@@ -204,6 +218,10 @@ Diagnostics and explanations (cross-validation predictions of S1): [worst mistak
 | ![Reconstruction Acer](reports/figures/reconstruction_20261105_112855.png) | ![Reconstruction Celtis](reports/figures/reconstruction_20261108_112656.png) |
 
 **Prediction and demo.** The exported model is the one evaluated on the test split: the export repeats the same training and stops if the training loss differs. `predict` and `demo` average the class probabilities over all photos of a tree, as in the evaluation. The demo shows each photo's own guess next to the combined answer. It runs only on the local computer and deletes uploaded photos within about two hours. Size, speed and agreement with PyTorch are in [serving](reports/serving.md). The model weights are not in Git.
+
+![How the demo turns tree photos into a genus](reports/figures/demo_flow.svg)
+
+Each photo is cropped to its middle square and gets its own probabilities for the six classes. Their mean gives the tree's top 3 genera. Without photos, or with an unreadable file, the page shows an error message and makes no prediction.
 
 **Insights.**
 
@@ -226,7 +244,7 @@ Diagnostics and explanations (cross-validation predictions of S1): [worst mistak
 | 1,500 to 3,000 photos of 800 to 1,500 trees, 20 genera | 135 visits (245 photos + 103 videos): 68 register trees, plus 53 trees outside the register with a genus identified by hand; classes = genera with at least 5 register trees | Lecturer's A1 feedback: start with about 100 trees |
 | Labels automatic from GPS + compass, ambiguous photos discarded | Visits matched by hand from a GPS shortlist; register labels from `sure` matches (all labels) and `genus_only` matches (genus only); evaluation on register trees only | The phone stores no compass heading; the nearest register tree was wrong for the first test photo (10th nearest), and photo GPS jumps 25 to 60 m in parks. The proposal's risk section already planned hand checks; they became the main method |
 | Mapillary summer images | Not used in A2 | Only needed for the vitality stretch goal |
-| Split by tree and by area (one district held out) | Split by tree; grouped cross-validation | Two walks are too few for a district hold-out; planned again once more walks exist |
+| Split by tree and by area (one district held out) | Main practice score holds out whole places (trees within 100 m); split by tree next to it; test split by tree | Two walks are too few for a district hold-out, but enough for 10 separate places |
 | Fine-tuned backbone with multi-task heads (genus, species, circumference, height, crown, age) | Frozen features first, then fine-tuning; genus is the headline, circumference and height secondary; species, crown and age later | About 100 trees are too few to fine-tune many heads at once (overfitting); one change at a time (L05) |
 | Top-1 and top-5 accuracy | Macro-F1 (primary), accuracy, top-3 | Unbalanced genera; with about 8 classes, top-5 says little |
 | Baselines: register-only, classical RF, Pl@ntNet | Register-only (B1), classical RF (B2), majority (B0); Pl@ntNet or BioCLIP in A3 | Time; B0 added as the floor |
