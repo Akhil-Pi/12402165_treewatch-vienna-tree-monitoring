@@ -43,6 +43,8 @@ DEFAULT_RUNS_DIRECTORY = Path("runs")
 DEFAULT_BASELINE_METRICS = Path("runs/baselines/metrics.csv")
 DEFAULT_DATASET_REPORT = Path("reports/dataset.md")
 DEFAULT_RESULTS_REPORT = Path("reports/results.md")
+DEFAULT_FAIR_SCORE_PREDICTIONS = Path("runs/fair_scores/predictions.csv")
+DEFAULT_FAIR_SCORE_REPORT = Path("reports/fair_scores.md")
 
 
 def ensure_parent_directory(path: Path) -> None:
@@ -277,6 +279,101 @@ def run_baselines(arguments: argparse.Namespace) -> None:
     pooled = metrics[metrics["fold"] == baselines.POOLED]
     print(pooled.drop(columns="fold").round(3).to_string(index=False))
     print(f"wrote {arguments.output}")
+
+
+def run_fair_scores(arguments: argparse.Namespace) -> None:
+    """Score the fixed recipe list by place and by tree; the test split is never read."""
+    from treewatch import evaluation, fair_score_runs, fair_scores, places
+
+    recipes = arguments.recipe or list(fair_score_runs.RECIPE_TITLES)
+    # Report order is the fixed order of the list, whatever order was typed.
+    recipes = [name for name in fair_score_runs.RECIPE_TITLES if name in recipes]
+    samples = dataset.read_samples(arguments.samples_csv)
+    development = baselines.development_samples(samples)
+    classes = dataset.classes_from_samples(development)
+    positions = places.tree_positions(development, pd.read_csv(arguments.media_csv))
+    handcrafted = None
+    if "B2" in recipes:
+        images = baselines.evaluation_images(development)
+        handcrafted = baselines.load_features(
+            images["image_path"].tolist(), arguments.feature_cache
+        )
+    head_epochs = {}
+    for name in set(recipes) & set(fair_score_runs.HEAD_EXPERIMENTS):
+        from treewatch.training.fixed_epoch_heads import recorded_epochs
+
+        head_epochs[name] = recorded_epochs(
+            fair_score_runs.HEAD_EXPERIMENTS[name], arguments.runs_directory
+        )
+    inputs = fair_score_runs.FairScoreInputs(
+        samples,
+        positions,
+        places.assign_places(positions),
+        classes,
+        arguments.feature_directory,
+        handcrafted,
+        dict(sorted(head_epochs.items())),
+    )
+    jobs = fair_score_runs.fair_score_jobs(recipes, arguments.tree_repeats)
+    print(f"{len(recipes)} recipes, {len(jobs)} jobs, {arguments.workers} at a time")
+    tables = fair_score_runs.run_side_by_side(
+        fair_score_runs.run_job, inputs, jobs, arguments.workers
+    )
+    predictions = pd.concat(tables, ignore_index=True)
+    predictions["recipe"] = pd.Categorical(predictions["recipe"], recipes, ordered=True)
+    predictions = predictions.sort_values(["recipe", "scheme", "repeat", "tree_id"])
+    predictions["recipe"] = predictions["recipe"].astype(str)
+    ensure_parent_directory(arguments.predictions)
+    predictions.to_csv(arguments.predictions, index=False, lineterminator="\n")
+
+    shuffles = pd.DataFrame()
+    start = fair_score_runs.STARTING_RECIPE
+    if start in recipes and arguments.shuffles:
+        print(f"shuffle check: {arguments.shuffles} times")
+        shuffles = pd.DataFrame(
+            fair_score_runs.run_side_by_side(
+                fair_score_runs.run_shuffle,
+                inputs,
+                list(range(arguments.shuffles)),
+                arguments.workers,
+            )
+        )
+
+    by_place = {
+        name: table[table["scheme"] == fair_scores.SCHEME_PLACE]
+        for name, table in predictions.groupby("recipe", sort=False)
+    }
+    candidates = {
+        name: by_place[name] for name in fair_score_runs.CANDIDATE_RECIPES if name in by_place
+    }
+    chosen, comparisons = (
+        fair_scores.apply_switch_rule(candidates, classes) if candidates else ("none", {})
+    )
+    against_start = {
+        name: evaluation.paired_place_bootstrap(table, by_place[start], classes)
+        for name, table in by_place.items()
+        if start in by_place and name != start
+    }
+    summary = fair_score_runs.score_summary(predictions, classes)
+    tree_classes = by_place[recipes[0]].drop_duplicates("tree_id")
+    report = reports.fair_scores_report(
+        summary,
+        fair_score_runs.RECIPE_TITLES,
+        against_start,
+        chosen,
+        comparisons,
+        shuffles,
+        tree_classes,
+        inputs.head_epochs,
+        start,
+        fair_scores.REQUIRED_WIN_SHARE,
+        fair_score_runs.SHUFFLE_TOLERANCE,
+    )
+    ensure_parent_directory(arguments.output)
+    arguments.output.write_text(report, encoding="utf-8")
+    print(summary.round(3).to_string(index=False))
+    print(f"recipe that stays: {chosen}")
+    print(f"wrote {arguments.predictions} and {arguments.output}")
 
 
 def run_embed(arguments: argparse.Namespace) -> None:
@@ -811,6 +908,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="also embed test images; only for the final evaluation",
     )
     embed.set_defaults(handler=run_embed)
+
+    fair = commands.add_parser(
+        "fair-scores", help="practice scores on held-out places; writes reports/fair_scores.md"
+    )
+    fair.add_argument(
+        "--recipe",
+        action="append",
+        choices=["G0", "B0", "B2", "R0", "C1", "M2", "S1", "P1", "P2", "P3"],
+        help="repeat for several; default: all recipes",
+    )
+    fair.add_argument("--samples-csv", type=Path, default=DEFAULT_SAMPLES_CSV)
+    fair.add_argument("--media-csv", type=Path, default=DEFAULT_MEDIA_CSV)
+    fair.add_argument("--feature-directory", type=Path, default=Path("data/interim/features"))
+    fair.add_argument("--feature-cache", type=Path, default=DEFAULT_FEATURE_CACHE)
+    fair.add_argument("--runs-directory", type=Path, default=DEFAULT_RUNS_DIRECTORY)
+    fair.add_argument("--tree-repeats", type=int, default=20, help="shuffles of the tree split")
+    fair.add_argument("--shuffles", type=int, default=20, help="runs of the shuffle check")
+    fair.add_argument("--workers", type=int, default=4, help="processes side by side")
+    fair.add_argument("--predictions", type=Path, default=DEFAULT_FAIR_SCORE_PREDICTIONS)
+    fair.add_argument("--output", type=Path, default=DEFAULT_FAIR_SCORE_REPORT)
+    fair.set_defaults(handler=run_fair_scores)
 
     report_dataset = commands.add_parser("report-dataset", help="write reports/dataset.md")
     add_match_inputs(report_dataset)

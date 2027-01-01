@@ -18,6 +18,7 @@ PIPELINE_COMMANDS = [
     "report-dataset",
     "report-results",
     "embed",
+    "fair-scores",
     "plot-results",
     "sweep-summary",
     "explain",

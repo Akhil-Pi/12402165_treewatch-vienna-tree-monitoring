@@ -227,6 +227,107 @@ def task_table(task_metrics: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame.from_dict(cells, orient="index").rename_axis("model")
 
 
+def signed(value: float) -> str:
+    return f"{value:+.3f}"
+
+
+def fair_scores_report(
+    summary: pd.DataFrame,
+    titles: dict[str, str],
+    against_start: dict[str, dict],
+    chosen: str,
+    comparisons: dict[str, dict],
+    shuffles: pd.DataFrame,
+    tree_classes: pd.DataFrame,
+    head_epochs: dict[str, int],
+    starting_recipe: str,
+    required_win_share: float,
+    shuffle_tolerance: float,
+) -> str:
+    """Scores under the fair rules, the recipe the rule keeps, and the shuffle check."""
+    summary = summary.set_index("recipe")
+    scores = pd.DataFrame(
+        {
+            "what it does": [titles[name] for name in summary.index],
+            "macro-F1, new place": [
+                f"{row.macro_f1:.3f} [{row.ci_low:.3f}, {row.ci_high:.3f}]"
+                for row in summary.itertuples()
+            ],
+            "macro-F1, split by tree": [
+                f"{row.by_tree_mean:.3f} ± {row.by_tree_spread:.3f}" for row in summary.itertuples()
+            ],
+            "accuracy": summary["accuracy"],
+            "top-3": summary["top3_accuracy"],
+            "log loss": summary["log_loss"],
+        },
+        index=summary.index,
+    )
+    if against_start:
+        scores[f"minus {starting_recipe}"] = [
+            f"{signed(result['difference'])} "
+            f"[{signed(result['ci_low'])}, {signed(result['ci_high'])}]"
+            if (result := against_start.get(name))
+            else ""
+            for name in summary.index
+        ]
+    sections = [
+        "# Fair practice scores",
+        GENERATED_NOTE.format(command="fair-scores"),
+        f"{len(tree_classes)} trees in {tree_classes['place'].nunique()} places. "
+        "**New place** is the main score: every place (trees linked by steps of at most 100 m) "
+        "is held out once, the model learns from the other places, and all trees are then scored "
+        "together, with a 95% interval over redrawn places. **Split by tree**: 5 folds, mean ± "
+        "standard deviation over repeated shuffles; neighbours of a held-out tree can be in "
+        "training. Accuracy, top-3 and log loss belong to the main score. The log loss gives "
+        "every class the same weight; lower is better. The test split is not used.",
+        markdown_table(scores),
+    ]
+    if head_epochs:
+        epochs = ", ".join(f"{name} {count}" for name, count in head_epochs.items())
+        sections.append(
+            f"Fixed epochs: {epochs}. These counts come from earlier runs on the same trees, so "
+            "these scores stay slightly flattering."
+        )
+    sections.append("## Which recipe stays")
+    sections.append(
+        "Rule, fixed before the scores: a later recipe replaces an earlier one only if its main "
+        f"score is higher and it wins in at least {required_win_share:.0%} of 2,000 redraws of "
+        "the places."
+    )
+    if comparisons:
+        steps = pd.DataFrame(
+            {
+                "compared with": [result["against"] for result in comparisons.values()],
+                "difference": [signed(result["difference"]) for result in comparisons.values()],
+                "wins": [f"{result['win_share']:.0%}" for result in comparisons.values()],
+                "replaces it": [
+                    "yes" if result["switches"] else "no" for result in comparisons.values()
+                ],
+            },
+            index=pd.Index(comparisons, name="recipe"),
+        )
+        sections.append(markdown_table(steps))
+    sections.append(f"Recipe that stays: **{chosen}**")
+    if len(shuffles):
+        score, chance = shuffles["macro_f1"].mean(), shuffles["chance"].mean()
+        sections.append("## Shuffle check")
+        sections.append(
+            f"{starting_recipe} learns from randomly dealt tree labels, {len(shuffles)} times: "
+            f"mean {score:.3f}, highest {shuffles['macro_f1'].max():.3f}. Chance level: "
+            f"{chance:.3f}. The check passes if the mean is at most {shuffle_tolerance} above "
+            f"chance: **{'passed' if score <= chance + shuffle_tolerance else 'FAILED'}**."
+        )
+    sections.append("## Trees and places per class")
+    sections.append(
+        markdown_table(
+            tree_classes.groupby("true_class").agg(
+                trees=("tree_id", "size"), places=("place", "nunique")
+            )
+        )
+    )
+    return "\n\n".join(sections) + "\n"
+
+
 SWEEP_FIXED_OVERRIDES = ("experiment=", "hparams_search=")
 
 
