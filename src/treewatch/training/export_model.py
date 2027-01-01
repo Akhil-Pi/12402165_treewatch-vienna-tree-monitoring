@@ -153,14 +153,17 @@ def load_deployed_module(model_directory: Path, card: dict) -> DeployedClassifie
 
 
 def test_result_of(final_test_run: Path) -> dict:
-    """The evaluated model's per-tree test macro-F1 with its interval, for the model card."""
+    """The evaluated model's per-tree test result, for the model card."""
     metrics = pd.read_csv(final_test_run / "metrics.csv")
-    row = metrics[(metrics["task"] == "genus") & (metrics["metric"] == "macro_f1")].iloc[0]
+    per_tree = metrics[metrics["task"] == "genus"].set_index("metric")
+    row = per_tree.loc["macro_f1"]
+    correct_trees = round(float(per_tree.loc["accuracy", "value"]) * int(row["trees"]))
     return {
         "metric": "genus macro-F1 per tree, test split, evaluated once",
         "value": round(float(row["value"]), 3),
         "ci_95": [round(float(row["ci_low"]), 3), round(float(row["ci_high"]), 3)],
         "trees": int(row["trees"]),
+        "correct_trees": correct_trees,
         "run": final_test_run.as_posix(),
     }
 

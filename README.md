@@ -203,7 +203,7 @@ Diagnostics and explanations (cross-validation predictions of S1): [worst mistak
 |---|---|
 | ![Reconstruction Acer](reports/figures/reconstruction_20261105_112855.png) | ![Reconstruction Celtis](reports/figures/reconstruction_20261108_112656.png) |
 
-**Prediction and demo.** The exported model is the one evaluated on the test split: the export repeats the same training and stops if the training loss differs. `predict` and `demo` average the class probabilities over all photos of a tree, as in the evaluation. The demo runs only on the local computer and deletes uploaded photos within about two hours. Size, speed and agreement with PyTorch are in [serving](reports/serving.md). The model weights are not in Git.
+**Prediction and demo.** The exported model is the one evaluated on the test split: the export repeats the same training and stops if the training loss differs. `predict` and `demo` average the class probabilities over all photos of a tree, as in the evaluation. The demo shows each photo's own guess next to the combined answer. It runs only on the local computer and deletes uploaded photos within about two hours. Size, speed and agreement with PyTorch are in [serving](reports/serving.md). The model weights are not in Git.
 
 **Insights.**
 

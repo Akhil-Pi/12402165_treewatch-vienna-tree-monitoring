@@ -1,0 +1,257 @@
+/* Page of `treewatch demo`. Colours come from the Gradio theme in demo.py, so light and dark
+   mode stay in step; the photos are the only colourful part. All spacing is a multiple of 4px. */
+
+.gradio-container {
+  --accent: #1f6b3a;
+  --track: #e6e6e4;
+  --quiet-bar: #8b8f8b;
+  --problem: #b42318;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dark .gradio-container,
+.gradio-container.dark {
+  --accent: #6cbd88;
+  --track: #333433;
+  --quiet-bar: #7d827d;
+  --problem: #f5938a;
+}
+
+.gradio-container .main,
+.gradio-container main {
+  max-width: 1120px;
+  margin-inline: auto;
+}
+
+/* Text lines up with the boxes: spacing is set here, not by Gradio's wrapper. */
+.gradio-container .html-container {
+  padding: 0;
+}
+
+.gradio-container ::selection {
+  background: #1f6b3a;
+  color: #ffffff;
+}
+
+.gradio-container :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+header h1 {
+  margin: 16px 0 4px;
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+header p {
+  margin: 0 0 12px;
+  font-size: 16px;
+  color: var(--body-text-color-subdued);
+}
+
+#workspace {
+  gap: 24px;
+  align-items: flex-start;
+}
+
+#result {
+  gap: 16px;
+}
+
+/* Photos: large, with each photo's own guess printed under it instead of over it. The square
+   crop is the part the model sees (`inference.preprocess` cuts the centre square). */
+
+#photos {
+  border-radius: 8px;
+}
+
+/* All photos are visible at once instead of scrolling in a capped box. */
+#photos .grid-wrap {
+  max-height: none;
+  overflow: visible;
+  padding: 48px 16px 16px;
+}
+
+#photos .grid-container {
+  gap: 16px;
+  padding: 0;
+}
+
+/* Gradio writes this text in the browser's language; the rest of the page is English. */
+#photos button .wrap {
+  min-height: 320px;
+  font-size: 0;
+}
+
+#photos button .wrap .or {
+  display: none;
+}
+
+#photos button .wrap::after {
+  content: "Drop photos of one tree here, or click to choose them";
+  max-width: 240px;
+  margin-top: 8px;
+  font-size: 16px;
+  line-height: 24px;
+  text-align: center;
+  color: var(--body-text-color);
+}
+
+#photos .thumbnail-lg {
+  aspect-ratio: auto;
+  overflow: visible;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  transform: none;
+}
+
+#photos .thumbnail-lg > img {
+  aspect-ratio: 1;
+  height: auto;
+  border-radius: 4px;
+}
+
+#photos .caption-label {
+  position: static;
+  display: block;
+  max-width: none;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 15px;
+  line-height: 20px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  color: var(--body-text-color);
+}
+
+/* Answer */
+
+#answer {
+  padding: 20px;
+  border: 1px solid var(--border-color-primary);
+  border-radius: 8px;
+  background: var(--block-background-fill);
+}
+
+.message {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--body-text-color-subdued);
+}
+
+.message.problem {
+  color: var(--problem);
+}
+
+.answer h2 {
+  margin: 0;
+  font-size: 40px;
+  font-weight: 600;
+  line-height: 44px;
+}
+
+.answer .common-name {
+  margin: 4px 0 20px;
+  font-size: 18px;
+  line-height: 24px;
+  color: var(--body-text-color-subdued);
+}
+
+.answer ol {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.answer li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.answer .genus span {
+  font-weight: 400;
+  color: var(--body-text-color-subdued);
+}
+
+.answer .probability {
+  font-variant-numeric: tabular-nums;
+}
+
+.answer .track {
+  grid-column: 1 / -1;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--track);
+}
+
+.answer .bar {
+  display: block;
+  height: 100%;
+  background: var(--quiet-bar);
+  transform: scaleX(var(--share));
+  transform-origin: left;
+  animation: grow 400ms var(--ease);
+}
+
+.answer li:first-child {
+  font-weight: 600;
+}
+
+.answer li:first-child .bar {
+  background: var(--accent);
+}
+
+.answer .basis {
+  margin: 16px 0 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--body-text-color-subdued);
+}
+
+@keyframes grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* How far to trust it */
+
+.reliability {
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.reliability p {
+  margin: 0 0 4px;
+}
+
+.reliability strong {
+  font-weight: 600;
+}
+
+.reliability summary {
+  width: fit-content;
+  padding: 8px 0;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .answer .bar {
+    animation: none;
+  }
+}
