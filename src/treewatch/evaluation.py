@@ -10,6 +10,9 @@ BOOTSTRAP_RESAMPLES = 1000
 BOOTSTRAP_SEED = 0
 CONFIDENCE_LEVEL = 0.95
 TOP_K = 3
+PLACE_BOOTSTRAP_RESAMPLES = 2000
+# One confidently wrong tree may cost at most this much; log(0) would hide everything else.
+SMALLEST_PROBABILITY = 1e-6
 
 
 def aggregate_per_tree(
@@ -84,6 +87,111 @@ def bootstrap_interval(
     for _ in range(resamples):
         rows = generator.integers(0, count, count)
         values.append(metric(*(array[rows] for array in arrays)))
+    return _percentile_interval(values)
+
+
+def class_balanced_log_loss(
+    true_classes: np.ndarray, probabilities: np.ndarray, classes: list
+) -> float:
+    """Mean negative log probability of the true class, averaged per class and then over classes."""
+    class_index = {name: index for index, name in enumerate(classes)}
+    rows = np.arange(len(true_classes))
+    of_true_class = probabilities[rows, [class_index[name] for name in true_classes]]
+    losses = -np.log(np.clip(of_true_class, SMALLEST_PROBABILITY, 1))
+    return float(pd.Series(losses).groupby(np.asarray(true_classes)).mean().mean())
+
+
+def probability_matrix(predictions: pd.DataFrame, classes: list) -> np.ndarray:
+    """The p_<class> columns of a predictions table, in class order."""
+    return predictions[[f"p_{name}" for name in classes]].to_numpy(dtype=float)
+
+
+def _confusion_counts(predictions: pd.DataFrame, classes: list, places: np.ndarray) -> np.ndarray:
+    """Tree counts by [repeat, place, true class, predicted class]."""
+    repeats, repeat_index = np.unique(predictions["repeat"], return_inverse=True)
+    place_index = np.searchsorted(places, predictions["place"])
+    class_index = {name: index for index, name in enumerate(classes)}
+    true_index = predictions["true_class"].map(class_index).to_numpy()
+    predicted_index = probability_matrix(predictions, classes).argmax(axis=1)
+    counts = np.zeros((len(repeats), len(places), len(classes), len(classes)))
+    np.add.at(counts, (repeat_index, place_index, true_index, predicted_index), 1)
+    return counts
+
+
+def _macro_f1_from_counts(counts: np.ndarray) -> np.ndarray:
+    """macro_f1 from confusion counts [..., true, predicted], with the same class rule."""
+    correct = np.diagonal(counts, axis1=-2, axis2=-1)
+    named = counts.sum(axis=-1) + counts.sum(axis=-2)
+    present = named > 0
+    f1 = np.divide(2 * correct, named, out=np.zeros_like(named), where=present)
+    return f1.sum(axis=-1) / present.sum(axis=-1)
+
+
+def macro_f1_per_repeat(predictions: pd.DataFrame, classes: list) -> np.ndarray:
+    """Macro-F1 over all trees together, once per repeat of a held-out predictions table."""
+    counts = _confusion_counts(predictions, classes, np.unique(predictions["place"]))
+    return _macro_f1_from_counts(counts.sum(axis=1))
+
+
+def _place_draws(place_count: int, resamples: int, seed: int) -> np.ndarray:
+    """How often each place is drawn, per resample (places drawn with replacement)."""
+    generator = np.random.default_rng(seed)
+    return generator.multinomial(place_count, [1 / place_count] * place_count, size=resamples)
+
+
+def _resampled_macro_f1(counts: np.ndarray, draws: np.ndarray) -> np.ndarray:
+    """Macro-F1 of every redraw of the places, averaged over the repeats."""
+    redrawn = np.einsum("sp,rptq->srtq", draws, counts)
+    return _macro_f1_from_counts(redrawn).mean(axis=1)
+
+
+def _percentile_interval(values: np.ndarray) -> tuple[float, float]:
     tail = (1 - CONFIDENCE_LEVEL) / 2 * 100
     low, high = np.percentile(values, [tail, 100 - tail])
     return float(low), float(high)
+
+
+def place_bootstrap_interval(
+    predictions: pd.DataFrame,
+    classes: list,
+    resamples: int = PLACE_BOOTSTRAP_RESAMPLES,
+    seed: int = BOOTSTRAP_SEED,
+) -> tuple[float, float]:
+    """95% interval of macro-F1 over redrawn places: trees of one place are not independent."""
+    places = np.unique(predictions["place"])
+    counts = _confusion_counts(predictions, classes, places)
+    return _percentile_interval(
+        _resampled_macro_f1(counts, _place_draws(len(places), resamples, seed))
+    )
+
+
+def paired_place_bootstrap(
+    predictions_a: pd.DataFrame,
+    predictions_b: pd.DataFrame,
+    classes: list,
+    resamples: int = PLACE_BOOTSTRAP_RESAMPLES,
+    seed: int = BOOTSTRAP_SEED,
+) -> dict[str, float]:
+    """Macro-F1 of a minus b on the same redraws of the places, and how often a is higher."""
+    tree_places = [
+        table.drop_duplicates("tree_id").set_index("tree_id")["place"].sort_index()
+        for table in (predictions_a, predictions_b)
+    ]
+    if not tree_places[0].equals(tree_places[1]):
+        raise ValueError("a paired comparison needs the same trees and places in both tables")
+    places = np.unique(tree_places[0])
+    draws = _place_draws(len(places), resamples, seed)
+    counts_a, counts_b = (
+        _confusion_counts(table, classes, places) for table in (predictions_a, predictions_b)
+    )
+    differences = _resampled_macro_f1(counts_a, draws) - _resampled_macro_f1(counts_b, draws)
+    low, high = _percentile_interval(differences)
+    return {
+        "difference": float(
+            macro_f1_per_repeat(predictions_a, classes).mean()
+            - macro_f1_per_repeat(predictions_b, classes).mean()
+        ),
+        "ci_low": low,
+        "ci_high": high,
+        "win_share": float((differences > 0).mean()),
+    }
