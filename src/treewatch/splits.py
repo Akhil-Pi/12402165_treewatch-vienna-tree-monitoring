@@ -46,19 +46,21 @@ def assign_splits(trees: pd.DataFrame) -> pd.DataFrame:
     trees.loc[is_test, "split"] = SPLIT_TEST
     trees["fold"] = NO_FOLD
 
-    in_cross_validation = trees[trees["split"] == SPLIT_CROSS_VALIDATION]
-    folds = StratifiedGroupKFold(n_splits=FOLD_COUNT, shuffle=True, random_state=FOLD_SEED)
+    in_cross_validation = trees["split"] == SPLIT_CROSS_VALIDATION
+    folds = tree_folds(trees[in_cross_validation], FOLD_SEED)
+    trees.loc[in_cross_validation, "fold"] = folds.to_numpy()
+    return trees
+
+
+def tree_folds(trees: pd.DataFrame, seed: int, fold_count: int = FOLD_COUNT) -> pd.Series:
+    """Fold number per tree_id for one shuffle, stratified by genus_class (one row per tree)."""
+    splitter = StratifiedGroupKFold(n_splits=fold_count, shuffle=True, random_state=seed)
     with warnings.catch_warnings():
         # A class with fewer trees than folds cannot be in every fold; expected with about 70
         # trees, and the dataset report shows the trees per class and fold instead.
         warnings.filterwarnings("ignore", message="The least populated class")
-        fold_rows = list(
-            folds.split(
-                in_cross_validation,
-                in_cross_validation["genus_class"],
-                groups=in_cross_validation["tree_id"],
-            )
-        )
+        fold_rows = list(splitter.split(trees, trees["genus_class"], groups=trees["tree_id"]))
+    folds = pd.Series(NO_FOLD, index=pd.Index(trees["tree_id"]), name="fold")
     for fold, (_, validation_rows) in enumerate(fold_rows):
-        trees.loc[in_cross_validation.index[validation_rows], "fold"] = fold
-    return trees
+        folds.iloc[validation_rows] = fold
+    return folds
