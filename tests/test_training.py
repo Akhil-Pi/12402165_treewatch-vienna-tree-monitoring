@@ -21,6 +21,7 @@ from treewatch.training.final_test import (
     previous_final_tests,
     refit_settings,
 )
+from treewatch.training.fixed_epoch_heads import fixed_epoch_predictor, recorded_epochs
 from treewatch.training.modules import TreeClassifierModule, per_tree_macro_f1
 from treewatch.training.train import train
 
@@ -329,3 +330,46 @@ def test_test_metrics_score_per_tree_with_intervals():
     assert tree_f1["trees"] == 3
     assert not np.isnan(tree_f1["ci_low"])
     assert list(predictions["tree_id"]) == ["a", "b", "c"]
+
+
+def held_out_fold(samples: pd.DataFrame, fold: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    development = samples[samples["split"] != "test"]
+    in_fold = development["fold"] == fold
+    return development[~in_fold], development[in_fold & (development["image_kind"] == "photo")]
+
+
+@pytest.mark.parametrize("experiment", ["m2_dinov2_linear", "s1_best"])
+def test_fixed_epochs_ignore_validation_scores(experiment):
+    """Whatever the held-out trees are labelled, the head trained for them is the same."""
+    samples = make_samples()
+    training, validation = held_out_fold(samples, 0)
+    predict = fixed_epoch_predictor(experiment, make_embeddings(samples), 0, CLASSES, epochs=3)
+    right = predict(training, validation)
+    wrong_labels = validation.assign(genus_class="Other", genus="Other")
+    np.testing.assert_array_equal(predict(training, wrong_labels), right)
+    without_labels = validation.drop(columns=["genus", "genus_class"])
+    np.testing.assert_array_equal(predict(training, without_labels), right)
+    assert right.shape == (len(validation), len(CLASSES))
+    np.testing.assert_allclose(right.sum(axis=1), 1, atol=1e-5)
+
+
+def test_fixed_epoch_head_learns_and_gives_an_absent_class_zero():
+    samples = make_samples()
+    training, validation = held_out_fold(samples, 0)
+    training = training[training["genus_class"] != "Tilia"]
+    predict = fixed_epoch_predictor("s1_best", make_embeddings(samples), 0, CLASSES, epochs=15)
+    probabilities = predict(training, validation)
+    assert (probabilities[:, CLASSES.index("Tilia")] == 0).all()
+    is_acer = (validation["genus_class"] == "Acer").to_numpy()
+    assert (probabilities[is_acer].argmax(axis=1) == CLASSES.index("Acer")).all()
+
+
+def test_recorded_epochs_are_the_median_of_the_saved_checkpoints(tmp_path):
+    run = tmp_path / "m2_dinov2_linear" / "2026-12-14_10-00-00"
+    for fold, epoch in enumerate([0, 45, 29, 27, 7]):
+        checkpoints = run / f"fold_{fold}" / "checkpoints"
+        checkpoints.mkdir(parents=True)
+        torch.save({"epoch": epoch, "state_dict": {}}, checkpoints / "best.ckpt")
+    assert recorded_epochs("m2_dinov2_linear", tmp_path) == 28
+    with pytest.raises(FileNotFoundError, match="s1_best"):
+        recorded_epochs("s1_best", tmp_path)
