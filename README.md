@@ -40,7 +40,7 @@ flowchart LR
     LS --> BL[baselines] --> MT[(runs/baselines/metrics.csv)]
     MT --> RR[report-results] --> RES[(reports/results.md)]
     LS --> RD[report-dataset] --> DS[(reports/dataset.md)]
-    LS --> EM[embed<br/>frozen ResNet-50, DINOv2] --> EC[(embedding cache)]
+    LS --> EM[embed<br/>frozen ResNet-50, DINOv2, PlantCLEF, BioCLIP 2] --> EC[(embedding cache)]
     EC --> FS[fair-scores<br/>whole places held out] --> FSR[(reports/fair_scores.md)]
     EC --> TR[training.train<br/>Lightning + Hydra] --> TM2[(runs/experiment/metrics.csv)]
     TM2 --> RR
@@ -71,7 +71,7 @@ flowchart LR
 | `fair_scores.py`, `fair_score_runs.py` | Practice scores with whole places held out; logistic regression on frozen features; the fixed recipe list and the rule for changing the recipe |
 | `baselines.py` | B0 majority, B1 register statistics, B2 colour + texture random forest |
 | `reports.py` | The tables in `reports/` |
-| `features.py` | Frozen timm backbones (ResNet-50, DINOv2-small), embedding cache per backbone |
+| `features.py` | Frozen backbones (ResNet-50, DINOv2-small and -base, PlantCLEF 2024, BioCLIP 2) at fixed versions, embedding cache per backbone |
 | `training/` | Lightning data modules (embeddings, images with augmentation) and modules (genus heads, fine-tuning, size regression); `train.py` runs all 5 folds in one Hydra call; `final_test.py` evaluates the chosen configuration once on the test split; `export_model.py` saves that model as ONNX |
 | `explain.py` | Worst mistakes, coverage curve, Grad-CAM (ported from pytorch-cnn-visualizations), SHAP for the B2 forest |
 | `inference.py` | Predict a tree from its photos with the exported model (numpy and onnxruntime, no PyTorch) |
@@ -107,6 +107,7 @@ uv run treewatch report-dataset         # -> reports/dataset.md
 uv run treewatch embed                  # -> data/interim/features/<backbone>/embeddings.parquet (no test images)
 uv run python -m treewatch.training.train experiment=m2_dinov2_linear   # -> runs/m2_dinov2_linear/<time>/
 uv run python -m treewatch.training.train experiment=m5_mlp_adamw hparams_search=head_grid   # S1 sweep, 36 points
+uv run treewatch embed --photos-only --backbone dinov2_base --backbone plantclef_base --backbone bioclip2 --backbone dinov2_base_448   # downloads about 2.4 GB once
 uv run treewatch fair-scores            # -> reports/fair_scores.md (held-out places; needs the M2 and S1 runs)
 uv run treewatch sweep-summary          # -> reports/sweep.md
 uv run treewatch report-results         # -> reports/results.md (latest runs/*/metrics.csv per experiment)
@@ -198,10 +199,23 @@ All settings are chosen inside the training trees. The results of the single exp
 | Best baseline (B2 + hand-identified trees) | 0.261 [0.150, 0.312] | 0.331 ± 0.032 |
 | Chosen model (S1) | 0.353 [0.230, 0.398] | 0.513 ± 0.043 |
 | Linear head (M2) | 0.420 [0.240, 0.539] | 0.513 ± 0.043 |
-| Logistic regression (P1), starting recipe for the next models | 0.331 [0.190, 0.386] | 0.495 ± 0.033 |
+| Logistic regression on DINOv2-small (P1) | 0.331 [0.190, 0.386] | 0.495 ± 0.033 |
+| Logistic regression on DINOv2-base, 448 px (P7), new recipe | 0.546 [0.393, 0.596] | 0.604 ± 0.035 |
 | **Chosen model (S1), test split (evaluated once)** | | **0.550 [0.244, 0.784]**, 16 trees; accuracy 0.625, top-3 0.812 |
 
 **Why not 0.736?** The first practice score of S1 was 0.736. It was too high: each fold kept the epoch that scored best on the same trees that were then scored. With a fixed number of epochs, S1 reaches 0.513. That split also lets neighbouring trees into training, and trees of one genus often stand together: copying the genus of the nearest training tree, without looking at the photo, already scores 0.404. In a new place it scores 0.215.
+
+**Larger and plant-trained models.** The same photos and the same logistic regression, with a different frozen model that turns each photo into numbers:
+
+| Recipe | Model | Trained on | Licence | Size | Seconds per photo (laptop CPU) | New place | Split by tree |
+|---|---|---|---|---|---|---|---|
+| P1 | DINOv2-small, 224 px | general photos | Apache-2.0 | 87 MB | 0.5 | 0.331 | 0.495 |
+| P4 | [DINOv2-base](https://huggingface.co/timm/vit_base_patch14_reg4_dinov2.lvd142m), 224 px | general photos | Apache-2.0 | 343 MB | 0.7 | 0.481 | 0.507 |
+| P5 | [PlantCLEF 2024](https://huggingface.co/PlantNet/vit_base_patch14_reg4_dinov2_lvd142m.pc24_all), 224 px | 7,806 plant species | Apache-2.0 | 343 MB | 0.6 | 0.416 | 0.514 |
+| P6 | [BioCLIP 2](https://huggingface.co/imageomics/bioclip-2), 224 px | animals, plants and fungi | MIT | 1,216 MB | 1.9 | 0.559 | 0.632 |
+| P7 | DINOv2-base, 448 px | general photos | Apache-2.0 | 345 MB | 4.0 | 0.546 | 0.604 |
+
+The list of models and the rule for changing the recipe were fixed before any of these scores: a later recipe replaces the current one only if it scores higher in a new place and wins in at least 80% of 2,000 redraws of the places. DINOv2-base replaced DINOv2-small (wins 100%), and its one planned repeat with sharper photos replaced it in turn (89%). BioCLIP 2 has the highest score but just missed the limit against DINOv2-base (79%). Against each other, P6 and P7 are too close to call. P7 was picked from several recipes on the same 52 trees, so its score is slightly flattering; the next step is one test on new trees. The demo still uses S1.
 
 S1 was chosen by the highest mean fold macro-F1 of the first practice score, before the test split was read. The final model is refit on all development trees for the median best epoch of its folds (28 epochs) and evaluated once; `runs/final_test/` holds the run. The test split contains no Celtis tree; two Other trees predicted as Celtis count as a Celtis F1 of 0.
 
