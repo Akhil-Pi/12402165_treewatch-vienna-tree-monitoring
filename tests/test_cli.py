@@ -3,6 +3,7 @@ import pandas as pd
 import pytest
 
 from treewatch.cli import build_parser, main
+from treewatch.dataset import SAMPLE_COLUMNS
 
 PIPELINE_COMMANDS = [
     "check-matches",
@@ -259,3 +260,50 @@ def test_sweep_summary_ranks_points_by_their_fold_mean(tmp_path):
     assert "model.optimizer.lr=0.003" in first and "0.650 ± 0.050" in first
     assert "model.optimizer.lr=0.001" in second
     assert "experiment=" not in report
+
+
+def choices_of(command: str, option: str) -> list[str]:
+    subparsers = next(
+        action for action in build_parser()._actions if action.dest == "command"
+    ).choices
+    return next(a for a in subparsers[command]._actions if option in a.option_strings).choices
+
+
+def test_typed_choices_match_the_code():
+    """The parser spells them out, because importing the lists would load torch every time."""
+    from treewatch.fair_score_runs import RECIPE_TITLES
+    from treewatch.features import BACKBONES
+
+    assert choices_of("embed", "--backbone") == list(BACKBONES)
+    assert choices_of("fair-scores", "--recipe") == list(RECIPE_TITLES)
+
+
+def test_embed_photos_only_skips_frames_and_test_trees(tmp_path, monkeypatch):
+    """The large models take seconds per image, and the chosen recipe learns from photos."""
+    from PIL import Image
+
+    from treewatch import features
+
+    rows = []
+    for name, kind, split in [
+        ("a", "photo", "cv"), ("b", "frame", "cv"), ("c", "photo", "extra"), ("d", "photo", "test")
+    ]:  # fmt: skip
+        path = tmp_path / f"{name}.jpg"
+        Image.new("RGB", (64, 64)).save(path)
+        rows.append(
+            {"sample_id": name, "image_kind": kind, "image_path": str(path), "split": split,
+             "tree_id": "t_cv" if split == "cv" else name}
+        )  # fmt: skip
+    pd.DataFrame(rows).reindex(columns=SAMPLE_COLUMNS).assign(fold=-1).to_csv(
+        tmp_path / "samples.csv", index=False
+    )
+    untrained = features.create_backbone
+    monkeypatch.setattr(features, "create_backbone", lambda name: untrained(name, pretrained=False))
+    main(
+        ["embed", "--backbone", "resnet50", "--photos-only",
+         "--samples-csv", str(tmp_path / "samples.csv"),
+         "--feature-directory", str(tmp_path / "features")]
+    )  # fmt: skip
+    cache = pd.read_parquet(tmp_path / "features" / "resnet50" / "embeddings.parquet")
+    assert {path[-5:-4] for path in cache.index} == {"a", "c"}
+    assert (tmp_path / "features" / "resnet50" / "model.json").exists()

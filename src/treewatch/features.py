@@ -4,24 +4,85 @@ The backbones are never trained here: each image is embedded once, and the small
 treewatch.training learn on the cached vectors, which keeps training fast on a CPU.
 """
 
+import time
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import timm
 import torch
+from huggingface_hub import hf_hub_download
+from safetensors.torch import load_file
+from timm.data.constants import (
+    IMAGENET_DEFAULT_MEAN,
+    IMAGENET_DEFAULT_STD,
+    OPENAI_CLIP_MEAN,
+    OPENAI_CLIP_STD,
+)
+from timm.models.vision_transformer import checkpoint_filter_fn
+
+from treewatch.baselines import evaluation_images
 
 # One decoding rule for training and serving; the serving side must not need torch.
 from treewatch.inference import load_image
 from treewatch.splits import SPLIT_TEST
 
-# Name -> (timm model, image size in pixels). DINOv2 is a ViT (patch 14); 224 px keeps it
-# fast on a CPU while staying a multiple of the patch size.
+
+@dataclass(frozen=True)
+class Backbone:
+    """A published vision model, pinned so that everyone embeds with the same weights.
+
+    `timm_model` names the architecture and, without a repository, also the weights. With a
+    repository the weights come from that Hugging Face file at that exact revision.
+    output_dimension 0 means the pooled features, without any output layer.
+    """
+
+    timm_model: str
+    image_size: int = 224
+    mean: tuple[float, float, float] = IMAGENET_DEFAULT_MEAN
+    std: tuple[float, float, float] = IMAGENET_DEFAULT_STD
+    licence: str = "Apache-2.0"
+    repository: str | None = None
+    revision: str | None = None
+    weights_file: str | None = None
+    output_dimension: int = 0
+
+
+DINOV2_BASE = Backbone("vit_base_patch14_reg4_dinov2.lvd142m")
+# The same network as DINOV2_BASE, trained further on photos of 7,806 plant species.
+PLANTCLEF_BASE = replace(
+    DINOV2_BASE,
+    repository="PlantNet/vit_base_patch14_reg4_dinov2_lvd142m.pc24_all",
+    revision="b737c40be018b286389b36ce8e270d0a9432a1d9",
+    weights_file="model.safetensors",
+)
+# DINOv2 is a ViT with patches of 14 px, so 224 and 448 px are both whole numbers of patches;
+# 224 keeps it fast on a CPU.
 BACKBONES = {
-    "resnet50": ("resnet50.a1_in1k", 224),
-    "dinov2_small": ("vit_small_patch14_dinov2.lvd142m", 224),
+    "resnet50": Backbone("resnet50.a1_in1k"),
+    "dinov2_small": Backbone("vit_small_patch14_dinov2.lvd142m"),
+    "dinov2_base": DINOV2_BASE,
+    "plantclef_base": PLANTCLEF_BASE,
+    "bioclip2": Backbone(
+        "vit_large_patch14_clip_224",
+        mean=OPENAI_CLIP_MEAN,
+        std=OPENAI_CLIP_STD,
+        licence="MIT",
+        repository="imageomics/bioclip-2",
+        revision="2957b322090f9cb17ae72c71981c7218a28d81e0",
+        weights_file="open_clip_model.safetensors",
+        # Its output layer maps into the space shared by pictures and species names.
+        output_dimension=768,
+    ),
+    "dinov2_base_448": replace(DINOV2_BASE, image_size=448),
+    "plantclef_base_448": replace(PLANTCLEF_BASE, image_size=448),
 }
+# What `treewatch embed` does without --backbone; the others are large downloads.
+DEFAULT_BACKBONES = ("resnet50", "dinov2_small")
 EMBEDDING_BATCH_SIZE = 16
+SPEED_REPEATS = 5
+BYTES_PER_WEIGHT = 4
 FEATURE_DIRECTORY = Path("data/interim/features")
 
 
@@ -29,43 +90,66 @@ def cache_path(backbone: str, feature_directory: Path = FEATURE_DIRECTORY) -> Pa
     return feature_directory / backbone / "embeddings.parquet"
 
 
-def create_backbone(backbone: str, pretrained: bool = True) -> torch.nn.Module:
-    """A frozen feature extractor without its classification layer, in eval mode."""
+def backbone_settings(backbone: str) -> Backbone:
     if backbone not in BACKBONES:
         raise ValueError(f"unknown backbone '{backbone}'; use one of {sorted(BACKBONES)}")
-    model_name, image_size = BACKBONES[backbone]
-    keyword_arguments = {"img_size": image_size} if "dinov2" in model_name else {}
-    model = timm.create_model(model_name, pretrained=pretrained, num_classes=0, **keyword_arguments)
+    return BACKBONES[backbone]
+
+
+def create_backbone(backbone: str, pretrained: bool = True) -> torch.nn.Module:
+    """A frozen feature extractor without a classification layer, in eval mode."""
+    settings = backbone_settings(backbone)
+    # Only DINOv2 was published at another size (518 px) than the one it runs at here.
+    keyword_arguments = {"img_size": settings.image_size} if "dinov2" in settings.timm_model else {}
+    model = timm.create_model(
+        settings.timm_model,
+        pretrained=pretrained and settings.repository is None,
+        num_classes=settings.output_dimension,
+        **keyword_arguments,
+    )
+    if pretrained and settings.repository is not None:
+        path = hf_hub_download(
+            settings.repository, settings.weights_file, revision=settings.revision
+        )
+        # strict: a weight that is missing or left over means the wrong architecture.
+        model.load_state_dict(convert_published_weights(model, load_file(path)), strict=True)
     model.eval()
     for parameter in model.parameters():
         parameter.requires_grad = False
     return model
 
 
-def image_transform(model: torch.nn.Module, image_size: int):
-    """The model's own evaluation preprocessing (resize, centre crop, normalise) at image_size.
+def convert_published_weights(
+    model: torch.nn.Module, weights: dict[str, torch.Tensor]
+) -> dict[str, torch.Tensor]:
+    """Rename a published file's weights to timm's names and fit them to the model's image size.
 
-    The size is set explicitly: DINOv2's pretrained config says 518 px even when the model
-    was created for 224 px.
+    Keeps the picture side of an OpenCLIP file and drops the species classifier of a timm file,
+    so the result loads with strict=True or fails.
     """
-    config = timm.data.resolve_data_config({}, model=model)
-    config["input_size"] = (3, image_size, image_size)
-    return timm.data.create_transform(**config, is_training=False)
+    if any(name.startswith("visual.") for name in weights):
+        weights = {name: value for name, value in weights.items() if name.startswith("visual.")}
+    else:
+        weights = {name: value for name, value in weights.items() if not name.startswith("head.")}
+    return checkpoint_filter_fn(weights, model)
 
 
 def backbone_data_config(backbone: str) -> dict:
-    """Preprocessing settings from the backbone's pretrained config, at the size it runs at."""
-    if backbone not in BACKBONES:
-        raise ValueError(f"unknown backbone '{backbone}'; use one of {sorted(BACKBONES)}")
-    model_name, image_size = BACKBONES[backbone]
-    pretrained_config = timm.models.get_pretrained_cfg(model_name).to_dict()
+    """Preprocessing of a backbone: resize, centre crop and normalise, at the size it runs at.
+
+    The size is set explicitly: DINOv2's pretrained config says 518 px.
+    """
+    settings = backbone_settings(backbone)
+    pretrained_config = timm.models.get_pretrained_cfg(settings.timm_model).to_dict()
     config = timm.data.resolve_data_config(pretrained_cfg=pretrained_config)
-    config["input_size"] = (3, image_size, image_size)
+    config["input_size"] = (3, settings.image_size, settings.image_size)
+    config["mean"] = settings.mean
+    config["std"] = settings.std
     return config
 
 
 def evaluation_transform(backbone: str):
-    """Deterministic preprocessing, the same as `image_transform` gives for the created model."""
+    """Deterministic preprocessing, for embedding, validation and prediction."""
     return timm.data.create_transform(**backbone_data_config(backbone), is_training=False)
 
 
@@ -97,11 +181,11 @@ def training_transform(backbone: str):
 def embed_images(
     model: torch.nn.Module,
     image_paths: list[str],
-    image_size: int,
+    backbone: str,
     batch_size: int = EMBEDDING_BATCH_SIZE,
 ) -> np.ndarray:
     """One embedding row per image path."""
-    transform = image_transform(model, image_size)
+    transform = evaluation_transform(backbone)
     rows = []
     with torch.no_grad():
         for start in range(0, len(image_paths), batch_size):
@@ -115,21 +199,25 @@ def embed_images(
     return np.concatenate(rows) if rows else np.empty((0, 0), dtype=np.float32)
 
 
-def images_to_embed(samples: pd.DataFrame, include_test: bool) -> list[str]:
+def images_to_embed(
+    samples: pd.DataFrame, include_test: bool, photos_only: bool = False
+) -> list[str]:
     """Image paths of the samples; test images only when asked (final evaluation)."""
     if not include_test:
         samples = samples[samples["split"] != SPLIT_TEST]
+    if photos_only:
+        samples = evaluation_images(samples)
     return list(dict.fromkeys(samples["image_path"]))
 
 
 def update_embedding_cache(
-    model: torch.nn.Module, image_paths: list[str], path: Path, image_size: int
+    model: torch.nn.Module, image_paths: list[str], path: Path, backbone: str
 ) -> tuple[pd.DataFrame, int]:
     """Embed the paths missing from the cache and save it; returns (cache, newly embedded)."""
     cache = pd.read_parquet(path) if path.exists() else pd.DataFrame()
     missing = [image for image in image_paths if image not in cache.index]
     if missing:
-        embeddings = embed_images(model, missing, image_size)
+        embeddings = embed_images(model, missing, backbone)
         new_rows = pd.DataFrame(
             embeddings,
             index=pd.Index(missing, name="image_path"),
@@ -139,6 +227,34 @@ def update_embedding_cache(
         path.parent.mkdir(parents=True, exist_ok=True)
         cache.to_parquet(path)
     return cache, len(missing)
+
+
+def describe_backbone(model: torch.nn.Module, backbone: str) -> dict:
+    """What a model costs: its size and the time for one photo on this computer."""
+    settings = backbone_settings(backbone)
+    photo = torch.zeros(1, 3, settings.image_size, settings.image_size)
+    seconds = []
+    with torch.no_grad():
+        dimensions = model(photo).shape[1]  # also a warm-up, which is slower
+        for _ in range(SPEED_REPEATS):
+            start = time.perf_counter()
+            model(photo)
+            seconds.append(time.perf_counter() - start)
+    weights = sum(parameter.numel() for parameter in model.parameters())
+    return {
+        "backbone": backbone,
+        "timm_model": settings.timm_model,
+        "weights": settings.repository or settings.timm_model,
+        "licence": settings.licence,
+        "image_size": settings.image_size,
+        "dimensions": dimensions,
+        "megabytes": round(weights * BYTES_PER_WEIGHT / 1e6),
+        "seconds_per_photo": round(float(np.median(seconds)), 3),
+    }
+
+
+def description_path(backbone: str, feature_directory: Path = FEATURE_DIRECTORY) -> Path:
+    return feature_directory / backbone / "model.json"
 
 
 def read_embeddings(path: Path) -> pd.DataFrame:

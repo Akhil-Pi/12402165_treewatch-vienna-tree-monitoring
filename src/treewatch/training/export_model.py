@@ -192,7 +192,7 @@ def export_model(cfg: DictConfig) -> dict:
         "name": cfg.display_name,
         "experiment": cfg.experiment_name,
         "backbone": backbone,
-        "timm_model": BACKBONES[backbone][0],
+        "timm_model": BACKBONES[backbone].timm_model,
         "hidden_dimension": refit.model.hparams.hidden_dimension,
         "classes": list(refit.datamodule.classes),
         "preprocessing": preprocessing,

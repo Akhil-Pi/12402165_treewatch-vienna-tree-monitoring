@@ -5,6 +5,7 @@ repository root, so run the commands from there.
 """
 
 import argparse
+import json
 import os
 from pathlib import Path, PurePath
 
@@ -364,6 +365,7 @@ def run_fair_scores(arguments: argparse.Namespace) -> None:
         comparisons,
         shuffles,
         tree_classes,
+        fair_score_runs.model_costs(recipes, arguments.feature_directory),
         inputs.head_epochs,
         start,
         fair_scores.REQUIRED_WIN_SHARE,
@@ -381,12 +383,15 @@ def run_embed(arguments: argparse.Namespace) -> None:
     from treewatch import features
 
     samples = dataset.read_samples(arguments.samples_csv)
-    image_paths = features.images_to_embed(samples, arguments.include_test)
-    for backbone in arguments.backbone or list(features.BACKBONES):
+    image_paths = features.images_to_embed(samples, arguments.include_test, arguments.photos_only)
+    for backbone in arguments.backbone or features.DEFAULT_BACKBONES:
         model = features.create_backbone(backbone)
         path = features.cache_path(backbone, arguments.feature_directory)
-        image_size = features.BACKBONES[backbone][1]
-        cache, embedded = features.update_embedding_cache(model, image_paths, path, image_size)
+        cache, embedded = features.update_embedding_cache(model, image_paths, path, backbone)
+        description = features.describe_backbone(model, backbone)
+        features.description_path(backbone, arguments.feature_directory).write_text(
+            json.dumps(description, indent=2) + "\n", encoding="utf-8"
+        )
         print(
             f"{backbone}: {embedded} images embedded, {len(image_paths) - embedded} from "
             f"cache; {cache.shape[1]} dimensions"
@@ -649,8 +654,6 @@ def run_reconstruct_probe(arguments: argparse.Namespace) -> None:
 
 
 def run_predict(arguments: argparse.Namespace) -> None:
-    import json
-
     from treewatch.inference import TreePredictor
 
     predictor = TreePredictor(arguments.model_directory, arguments.backend)
@@ -897,11 +900,24 @@ def build_parser() -> argparse.ArgumentParser:
     embed.add_argument(
         "--backbone",
         action="append",
-        choices=["resnet50", "dinov2_small"],
-        help="repeat for several; default: all backbones",
+        choices=[
+            "resnet50",
+            "dinov2_small",
+            "dinov2_base",
+            "plantclef_base",
+            "bioclip2",
+            "dinov2_base_448",
+            "plantclef_base_448",
+        ],
+        help="repeat for several; default: resnet50 and dinov2_small",
     )
     embed.add_argument("--samples-csv", type=Path, default=DEFAULT_SAMPLES_CSV)
     embed.add_argument("--feature-directory", type=Path, default=Path("data/interim/features"))
+    embed.add_argument(
+        "--photos-only",
+        action="store_true",
+        help="skip video frames; the large models take seconds per image",
+    )
     embed.add_argument(
         "--include-test",
         action="store_true",
@@ -915,7 +931,22 @@ def build_parser() -> argparse.ArgumentParser:
     fair.add_argument(
         "--recipe",
         action="append",
-        choices=["G0", "B0", "B2", "R0", "C1", "M2", "S1", "P1", "P2", "P3"],
+        choices=[
+            "G0",
+            "B0",
+            "B2",
+            "R0",
+            "C1",
+            "M2",
+            "S1",
+            "P1",
+            "P2",
+            "P3",
+            "P4",
+            "P5",
+            "P6",
+            "P7",
+        ],
         help="repeat for several; default: all recipes",
     )
     fair.add_argument("--samples-csv", type=Path, default=DEFAULT_SAMPLES_CSV)

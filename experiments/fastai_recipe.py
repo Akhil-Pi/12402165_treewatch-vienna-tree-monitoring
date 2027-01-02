@@ -68,7 +68,7 @@ def fold_dataloaders(training: pd.DataFrame, validation: pd.DataFrame, classes: 
         get_y=lambda row: row["genus_class"],
         splitter=ColSplitter("is_valid"),
         item_tfms=Resize(ITEM_RESIZE_PIXELS),
-        batch_tfms=aug_transforms(size=BACKBONES[BACKBONE][1]),
+        batch_tfms=aug_transforms(size=BACKBONES[BACKBONE].image_size),
     )
     # num_workers=0: worker processes on Windows would re-import the whole stack per worker.
     return block.dataloaders(items, bs=BATCH_SIZE, num_workers=0, shuffle=True)
@@ -83,9 +83,13 @@ def train_fold(samples: pd.DataFrame, fold: int, classes: list[str], learning_ra
         training, validation = training.head(BATCH_SIZE), validation.head(BATCH_SIZE // 2)
     set_seed(SEED, reproducible=True)
     dataloaders = fold_dataloaders(training, validation, classes)
-    model_name, image_size = BACKBONES[BACKBONE]
+    settings = BACKBONES[BACKBONE]
     learner = vision_learner(
-        dataloaders, model_name, pretrained=True, metrics=accuracy, img_size=image_size
+        dataloaders,
+        settings.timm_model,
+        pretrained=True,
+        metrics=accuracy,
+        img_size=settings.image_size,
     )
     if smoke:
         learner.fine_tune(1, base_lr=1e-3)

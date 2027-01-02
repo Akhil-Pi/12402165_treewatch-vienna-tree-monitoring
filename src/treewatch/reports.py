@@ -239,6 +239,7 @@ def fair_scores_report(
     comparisons: dict[str, dict],
     shuffles: pd.DataFrame,
     tree_classes: pd.DataFrame,
+    model_costs: pd.DataFrame,
     head_epochs: dict[str, int],
     starting_recipe: str,
     required_win_share: float,
@@ -287,6 +288,27 @@ def fair_scores_report(
         sections.append(
             f"Fixed epochs: {epochs}. These counts come from earlier runs on the same trees, so "
             "these scores stay slightly flattering."
+        )
+    if len(model_costs):
+        costs = model_costs.set_index("recipe")
+        sections.append("## Models behind the recipes")
+        sections.append(
+            "Same photos, same classifier; only the model that turns a photo into numbers "
+            "differs. Seconds per photo were measured on a laptop CPU."
+        )
+        sections.append(
+            markdown_table(
+                pd.DataFrame(
+                    {
+                        "model": costs["weights"],
+                        "licence": costs["licence"],
+                        "photo size in pixels": costs["image_size"],
+                        "MB": costs["megabytes"],
+                        "seconds per photo": [f"{value:g}" for value in costs["seconds_per_photo"]],
+                        "macro-F1, new place": summary["macro_f1"].reindex(costs.index),
+                    }
+                )
+            )
         )
     sections.append("## Which recipe stays")
     sections.append(

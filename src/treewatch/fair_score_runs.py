@@ -5,6 +5,7 @@ seen. A job is one recipe, one way of holding trees out and one repeat, so that 
 run side by side.
 """
 
+import json
 import os
 from collections.abc import Callable, Iterator
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -41,6 +42,10 @@ RECIPE_TITLES = {
     "P1": "DINOv2-small + logistic regression, photos only",
     "P2": "P1 + one averaged vector per video",
     "P3": "P1 trained on real genera, then added up",
+    "P4": "P1 with DINOv2-base",
+    "P5": "P1 with PlantCLEF 2024",
+    "P6": "P1 with BioCLIP 2",
+    "P7": "P4 with sharper photos (448 instead of 224 pixels)",
 }
 LOGISTIC_RECIPES = {
     recipe.name: recipe
@@ -49,13 +54,18 @@ LOGISTIC_RECIPES = {
         Recipe("P1", "dinov2_small"),
         Recipe("P2", "dinov2_small", video_vectors=True),
         Recipe("P3", "dinov2_small", real_genera=True),
+        Recipe("P4", "dinov2_base"),
+        Recipe("P5", "plantclef_base"),
+        Recipe("P6", "bioclip2"),
+        # The one follow-up of the plan: the model that the rule kept, with sharper photos.
+        Recipe("P7", "dinov2_base_448"),
     )
 }
 HEAD_EXPERIMENTS = {"M2": "m2_dinov2_linear", "S1": "s1_best"}
 HEAD_BACKBONE = "dinov2_small"
 STARTING_RECIPE = "P1"
 # The recipes that compete, in the order of the switch rule; the others are references.
-CANDIDATE_RECIPES = ("P1", "P2", "P3")
+CANDIDATE_RECIPES = ("P1", "P2", "P3", "P4", "P5", "P6", "P7")
 # These name one class and give no probabilities, so a ranking or a loss says nothing.
 GUESSES_WITHOUT_PROBABILITIES = ("G0", "B0")
 
@@ -209,6 +219,26 @@ def run_side_by_side(
             if done % 20 == 0 or done == len(items):
                 print(f"  {done} of {len(items)} jobs done", flush=True)
     return [results[position] for position in range(len(items))]
+
+
+def model_costs(recipes: list[str], feature_directory: Path) -> pd.DataFrame:
+    """Size, licence and speed of each model, as written by `embed`, one row per recipe.
+
+    Only recipes that differ in nothing but the model are listed, so that the rows compare.
+    """
+    rows = []
+    for name in recipes:
+        recipe = LOGISTIC_RECIPES.get(name)
+        if recipe is None or recipe != Recipe(name, recipe.backbone):
+            continue
+        from treewatch.features import description_path  # loads torch, so only when needed
+
+        path = description_path(recipe.backbone, feature_directory)
+        if not path.exists():
+            print(f"{path} is missing, so {name} is not in the model table; run treewatch embed")
+            continue
+        rows.append({"recipe": name, **json.loads(path.read_text(encoding="utf-8"))})
+    return pd.DataFrame(rows)
 
 
 def score_summary(predictions: pd.DataFrame, classes: list[str]) -> pd.DataFrame:
